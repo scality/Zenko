@@ -3,14 +3,14 @@ import { exec } from 'child_process';
 import http from 'http';
 import { createHash, randomBytes } from 'crypto';
 import { setTimeout as sleep } from 'timers/promises';
-import { Command, IAM, Identity, IdentityEnum } from 'cli-testing';
+import { IAM, Identity, IdentityEnum } from 'cli-testing';
 import { AttachedPolicy, Group, Policy, Role, User } from '@aws-sdk/client-iam';
 import { AWSCliOptions } from 'cli-testing';
-import Zenko from 'world/Zenko';
+import Zenko, { Command } from 'world/Zenko';
+import { AwsCredentialIdentity } from '@aws-sdk/types';
 import fs from 'fs';
 import { runOnceAcrossWorkers } from 'common/WorkerCoordination';
 import { ITestCaseHookParameter } from '@cucumber/cucumber';
-import { AWSCredentials } from 'cli-testing';
 import { createBucketWithConfiguration, putObject } from '../steps/utils/utils';
 import { createJobAndWaitForCompletion } from '../steps/utils/kubernetes';
 
@@ -20,7 +20,7 @@ export function randomString(): string {
     return randomBytes(5).toString('hex');
 }
 
-export function isAccessKeys(object: Partial<AWSCredentials>): object is AWSCredentials {
+export function isAccessKeys(object: Partial<AwsCredentialIdentity>): object is AwsCredentialIdentity {
     return Boolean(object.accessKeyId && object.secretAccessKey && object.sessionToken !== '');
 }
 
@@ -431,7 +431,7 @@ export async function prepareMetricsScenarios(
     } = options;
 
     await runOnceAcrossWorkers({ lockName: featureName, logger: world.logger }, async () => {
-        const output: Record<string, AWSCredentials> = {};
+        const output: Record<string, AwsCredentialIdentity> = {};
         const scenarioIds = new Set<string>();
 
         for (const scenario of gherkinDocument.feature?.children || []) {
@@ -457,7 +457,7 @@ export async function prepareMetricsScenarios(
         fs.writeFileSync(dataFile, JSON.stringify(output));
     });
 
-    const configuration = JSON.parse(fs.readFileSync(dataFile, 'utf8')) as Record<string, AWSCredentials>;
+    const configuration = JSON.parse(fs.readFileSync(dataFile, 'utf8')) as Record<string, AwsCredentialIdentity>;
     const key = hashStringAndKeepFirst20Characters(`${pickle.astNodeIds[1]}`);
     world.logger.debug('Scenario key', { key, from: `${pickle.astNodeIds[1]}`, configuration });
 
