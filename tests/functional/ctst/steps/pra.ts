@@ -3,7 +3,7 @@ import Zenko from 'world/Zenko';
 import ZenkoDrctl from './dr/drctl';
 import { displayCRStatus, getDRSink, getDRSource } from './utils/kubernetes';
 import { putObject, restoreObject, verifyObjectLocation } from 'steps/utils/utils';
-import { Identity, IdentityEnum, S3, SuperAdmin } from 'cli-testing';
+import { Identity, IdentityEnum, S3 } from 'cli-testing';
 import { createUniqueBucket } from 'common/common';
 import constants from 'common/constants';
 import { safeJsonParse, sleep } from 'common/utils';
@@ -414,21 +414,15 @@ Given('access keys for the replicated account', { timeout: 360000 }, async () =>
 
     let account;
     let remaining = constants.MAX_ACCOUNT_CHECK_RETRIES;
-    account = await SuperAdmin.getAccount({
-        accountName: targetAccount,
-    });
+    account = await Zenko.currentVaultAdmin().getAccount(targetAccount);
     while (!account && remaining > 0) {
         await sleep(500);
-        account = await SuperAdmin.getAccount({
-            accountName: targetAccount,
-        });
+        account = await Zenko.currentVaultAdmin().getAccount(targetAccount);
         remaining--;
     }
     assert(account);
 
-    const credentials = await SuperAdmin.generateAccountAccessKey({
-        accountName: targetAccount,
-    });
+    const credentials = await Zenko.currentVaultAdmin().generateAccountAccessKey(targetAccount);
 
     Identity.addIdentity(IdentityEnum.ACCOUNT, `${targetAccount}-replicated`, credentials, undefined, true);
 });
