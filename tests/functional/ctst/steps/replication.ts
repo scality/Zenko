@@ -384,7 +384,7 @@ function replicationInfoShape(info: ReplicationInfo | undefined) {
 
 When('the replication info of the object is saved', async function (this: Zenko) {
     const objectName = this.getSaved<string>('objectName');
-    const { Body } = await this.createBackbeatRoutesClient().send(
+    const { Body } = await this.backbeatRoutes.send(
         new GetMetadataCommand({
             Bucket: this.getSaved<string>('bucketName'),
             Key: objectName,
@@ -407,7 +407,7 @@ Given(
         assert.strictEqual(locations?.length, 1, 'the pre-2.16 format has one destination bucket');
         const site = locations[0];
 
-        const backbeatRoutes = this.createBackbeatRoutesClient();
+        const backbeatRoutes = this.backbeatRoutes;
         const versionId = this.getLatestObjectVersion(objectName);
         const { Body } = await backbeatRoutes.send(
             new GetMetadataCommand({
@@ -453,7 +453,7 @@ Then(
         const bucket = this.getSaved<string>('bucketName');
         const objectName = this.getSaved<string>('objectName');
         const locations = this.getSaved<string[]>('replicationLocations');
-        const backbeatRoutes = this.createBackbeatRoutesClient();
+        const backbeatRoutes = this.backbeatRoutes;
         const { Body } = await backbeatRoutes.send(
             new GetMetadataCommand({
                 Bucket: bucket,
@@ -465,7 +465,7 @@ Then(
 
         // Same bucket, same rules, same size: only the writer differs.
         const referenceName = `${objectName}-reference`;
-        const { VersionId: referenceVersionId } = await this.createS3Client().send(
+        const { VersionId: referenceVersionId } = await this.s3.send(
             new PutObjectCommand({
                 Bucket: bucket,
                 Key: referenceName,
@@ -496,7 +496,7 @@ Then('the {string} backend of the object should be unchanged', async function (t
     const saved = findBackend(this.getSaved<ReplicationInfo>('savedReplicationInfo'), site);
     assert(saved, `no '${site}' backend saved before the job`);
     const objectName = this.getSaved<string>('objectName');
-    const { Body } = await this.createBackbeatRoutesClient().send(
+    const { Body } = await this.backbeatRoutes.send(
         new GetMetadataCommand({
             Bucket: this.getSaved<string>('bucketName'),
             Key: objectName,
