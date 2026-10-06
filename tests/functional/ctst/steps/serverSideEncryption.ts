@@ -96,7 +96,7 @@ When(
         this.addToSaved('objectName', objectName);
         this.addToSaved('objectBody', SSE_TEST_BODY);
         const bucket = this.getSaved<string>('bucketName');
-        const client = this.createS3Client();
+        const client = this.s3;
         try {
             const resp = await client.send(
                 new PutObjectCommand({
@@ -171,7 +171,7 @@ Then(
         const bucket = this.getSaved<string>('bucketName');
         const objectName = this.getSaved<string>('objectName');
         const expectedBody = this.getSaved<string>('objectBody');
-        const client = this.createS3Client();
+        const client = this.s3;
         try {
             const resp = await client.send(new GetObjectCommand({ Bucket: bucket, Key: objectName }));
             const body = await resp.Body!.transformToString();
@@ -222,7 +222,7 @@ Then('it should fail with error {string}', function (this: Zenko, expectedError:
 
 Then('objects {string} and {string} share the same KMS key', async function (this: Zenko, objA: string, objB: string) {
     const bucket = this.getSaved<string>('bucketName');
-    const client = this.createS3Client();
+    const client = this.s3;
     try {
         const [respA, respB] = await Promise.all([
             client.send(new GetObjectCommand({ Bucket: bucket, Key: objA })),
