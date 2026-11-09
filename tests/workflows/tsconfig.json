@@ -13,9 +13,6 @@
         "noFallthroughCasesInSwitch": true,
         "resolveJsonModule": true,
         "baseUrl": "./",
-        "paths": {
-            "cli-testing": ["./"]
-        },
         "typeRoots": ["./node_modules/@types"],
         "types": ["jest", "node"],
         "esModuleInterop": true

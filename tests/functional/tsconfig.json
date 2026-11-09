@@ -15,7 +15,6 @@
         "resolveJsonModule": true,
         "baseUrl": "./",
         "paths": {
-            "cli-testing": ["./node_modules/cli-testing"],
             "clients/*": ["./clients/*"],
             "common/*": ["./ctst/common/*"],
             "steps/*": ["./ctst/steps/*"],
@@ -27,8 +26,7 @@
         "transpileOnly": true,
         "compilerOptions": {
             "module": "commonjs"
-        },
-        "ignore": ["(?:^|/)node_modules/(?!cli-testing)"]
+        }
     },
     "include": ["clients/**/*", "ctst/**/*", "testResourcesSetup/**/*"],
     "exclude": ["node_modules"]
