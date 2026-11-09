@@ -4,7 +4,7 @@ import ZenkoDrctl from './dr/drctl';
 import { displayCRStatus, getDRSink, getDRSource } from './utils/kubernetes';
 import { putObject, restoreObject, verifyObjectLocation } from 'steps/utils/utils';
 import { DeleteObjectCommand, HeadObjectCommand } from '@aws-sdk/client-s3';
-import { Identity, IdentityEnum } from 'cli-testing';
+import { IdentityType, saveCredentials } from 'world/identities';
 import { createUniqueBucket } from 'common/common';
 import { ApiResult, failedWith, settle } from 'common/result';
 import constants from 'common/constants';
@@ -45,13 +45,13 @@ interface DrState {
     };
 }
 
-function useSiteIdentity(site: string) {
+function useSiteIdentity(world: Zenko, site: string) {
     const accountName = Zenko.sites['source'].accountName;
-    Identity.useIdentity(IdentityEnum.ACCOUNT, site === 'DR' ? `${accountName}-replicated` : accountName);
+    world.useIdentity(IdentityType.ACCOUNT, site === 'DR' ? `${accountName}-replicated` : accountName);
 }
 
 async function headObjectOnSite(world: Zenko, objectName: string, site: string) {
-    useSiteIdentity(site);
+    useSiteIdentity(world, site);
     return settle(
         world.s3.send(new HeadObjectCommand({ Bucket: world.getSaved<string>('bucketName'), Key: objectName })),
     );
@@ -178,8 +178,8 @@ async function waitForPhase(
 
 const installTimeout = 360000;
 Given('a DR installed', { timeout: installTimeout + 2000 }, async function (this: Zenko) {
-    Identity.useIdentity(IdentityEnum.ACCOUNT, Zenko.sites['source'].accountName);
-    const credentials = Identity.getCurrentCredentials();
+    this.useIdentity(IdentityType.ACCOUNT, Zenko.sites['source'].accountName);
+    const { credentials } = this;
     await this.kubernetesClient.replaceSecret('default', 'drctl-s3-creds', {
         accessKey: credentials.accessKeyId,
         secretAccessKey: credentials.secretAccessKey,
@@ -264,7 +264,7 @@ Then(
         storageClass: string,
         site: string,
     ) {
-        useSiteIdentity(site);
+        useSiteIdentity(this, site);
         try {
             await verifyObjectLocation.call(this, objName, objectTransitionStatus, storageClass);
             if (isVerb === 'not') {
@@ -283,7 +283,7 @@ When(
     'the DATA_ACCESSOR user tries to perform PutObject on {string} site',
     { timeout: 5 * 60 * 1000 },
     async function (this: Zenko, site: string) {
-        useSiteIdentity(site);
+        useSiteIdentity(this, site);
         this.addToSaved('accountName', Zenko.sites['source'].accountName);
 
         // At this point, the role may take some time to be propagated
@@ -404,42 +404,43 @@ Then('the DR custom resources should be deleted', { timeout: 360000 }, async fun
     assert(!drSink);
 });
 
-Given('access keys for the replicated account', { timeout: 360000 }, async () => {
-    Identity.useIdentity(IdentityEnum.ADMIN, Zenko.sites['sink'].adminIdentityName);
+Given('access keys for the replicated account', { timeout: 360000 }, async function (this: Zenko) {
+    const sinkAdmin = Zenko.vaultAdmin(Zenko.sites['sink'].adminIdentityName);
     // The account is the one from the source cluster: it replaces the sink account
     // after the bootstrap phases
     const targetAccount = Zenko.sites['source'].accountName;
 
     let account;
     let remaining = constants.MAX_ACCOUNT_CHECK_RETRIES;
-    account = await Zenko.currentVaultAdmin().getAccount(targetAccount);
+    account = await sinkAdmin.getAccount(targetAccount);
     while (!account && remaining > 0) {
         await sleep(500);
-        account = await Zenko.currentVaultAdmin().getAccount(targetAccount);
+        account = await sinkAdmin.getAccount(targetAccount);
         remaining--;
     }
     assert(account);
 
-    const credentials = await Zenko.currentVaultAdmin().generateAccountAccessKey(targetAccount);
+    const credentials = await sinkAdmin.generateAccountAccessKey(targetAccount);
 
-    Identity.addIdentity(IdentityEnum.ACCOUNT, `${targetAccount}-replicated`, credentials, undefined, true);
+    saveCredentials(IdentityType.ACCOUNT, `${targetAccount}-replicated`, credentials);
+    this.useIdentity(IdentityType.ACCOUNT, `${targetAccount}-replicated`);
 });
 
 When(
     'i restore object {string} for {int} days on {string} site',
     async function (this: Zenko, objectName: string, days: number, site: string) {
-        useSiteIdentity(site);
+        useSiteIdentity(this, site);
         await restoreObject.call(this, objectName, days);
     },
 );
 
 Given('a {string} bucket on {string} site', async function (this: Zenko, versioning: string, site: string) {
-    useSiteIdentity(site);
+    useSiteIdentity(this, site);
     await createUniqueBucket(this, versioning);
 });
 
 When('i delete object {string} on {string} site', async function (this: Zenko, objectName: string, site: string) {
-    useSiteIdentity(site);
+    useSiteIdentity(this, site);
     await this.s3.send(
         new DeleteObjectCommand({
             Bucket: this.getSaved<string>('bucketName'),
@@ -452,7 +453,7 @@ When('i delete object {string} on {string} site', async function (this: Zenko, o
 When(
     'i overwrite object {string} with {int} bytes on {string} site',
     async function (this: Zenko, objectName: string, sizeBytes: number, site: string) {
-        useSiteIdentity(site);
+        useSiteIdentity(this, site);
         const result = await putObject(this, objectName, undefined, sizeBytes);
         assert.ifError(result.error);
     },

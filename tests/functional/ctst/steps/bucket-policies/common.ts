@@ -19,7 +19,6 @@ import {
     runActionAgainstBucket,
 } from 'steps/utils/utils';
 import assert from 'assert';
-import { Identity } from 'cli-testing';
 import {
     CreateMultipartUploadCommand,
     PutBucketPolicyCommand,
@@ -95,7 +94,7 @@ Given(
             return;
         }
         // This step needs full access.
-        Identity.resetIdentity();
+        this.resetIdentity();
         const authzConfiguration = getAuthorizationConfiguration(this);
         const action = this.getSaved<ActionPermissionsType>('currentAction');
         let effect: AuthorizationType;
@@ -184,7 +183,7 @@ Given(
 );
 
 Given('a policy granting full access to the objects and read access to the bucket', async function (this: Zenko) {
-    Identity.resetIdentity();
+    this.resetIdentity();
     const authzConfiguration: AuthorizationConfiguration = {
         Identity:
             this.getSaved<AuthorizationConfiguration>('authzConfiguration')?.Identity || AuthorizationType.NO_RESOURCE,
@@ -259,7 +258,7 @@ Given(
             return;
         }
         // This step needs full access.
-        Identity.resetIdentity();
+        this.resetIdentity();
         const authzConfiguration = getAuthorizationConfiguration(this);
         const action = this.getSaved<ActionPermissionsType>('currentAction');
         let effect: AuthorizationType;
@@ -344,7 +343,7 @@ Given('an environment setup for the API', async function (this: Zenko) {
     }
     // Create an IAM policy with full S3 permission on any bucket
     // and attach it to the current identity
-    Identity.resetIdentity();
+    this.resetIdentity();
     const basePolicy = {
         Version: '2012-10-17',
         Statement: [
