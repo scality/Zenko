@@ -84,7 +84,6 @@ jobs:
           app-id: ${{ vars.ACTIONS_APP_ID }}
           private-key: ${{ secrets.ACTIONS_APP_PRIVATE_KEY }}
           repositories: |
-            cli-testing
             zenko-operator
       - name: Warm yarn cache for the lint and formatting tools
         run: yarn install --frozen-lockfile
