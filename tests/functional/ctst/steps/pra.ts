@@ -3,8 +3,10 @@ import Zenko from 'world/Zenko';
 import ZenkoDrctl from './dr/drctl';
 import { displayCRStatus, getDRSink, getDRSource } from './utils/kubernetes';
 import { putObject, restoreObject, verifyObjectLocation } from 'steps/utils/utils';
-import { Identity, IdentityEnum, S3 } from 'cli-testing';
+import { DeleteObjectCommand, HeadObjectCommand } from '@aws-sdk/client-s3';
+import { Identity, IdentityEnum } from 'cli-testing';
 import { createUniqueBucket } from 'common/common';
+import { ApiResult, failedWith, settle } from 'common/result';
 import constants from 'common/constants';
 import { safeJsonParse, sleep } from 'common/utils';
 import { PrometheusDriver } from 'prometheus-query';
@@ -50,16 +52,14 @@ function useSiteIdentity(site: string) {
 
 async function headObjectOnSite(world: Zenko, objectName: string, site: string) {
     useSiteIdentity(site);
-    world.resetCommand();
-    world.addCommandParameter({ bucket: world.getSaved<string>('bucketName') });
-    world.addCommandParameter({ key: objectName });
-
-    return S3.headObject(world.getCommandParameters());
+    return settle(
+        world.s3.send(new HeadObjectCommand({ Bucket: world.getSaved<string>('bucketName'), Key: objectName })),
+    );
 }
 
-function throwUnlessMissing(res: { err?: string | null }, objectName: string) {
-    if (res.err && !res.err.includes('NotFound')) {
-        throw new Error(`HeadObject error for "${objectName}": ${res.err}`);
+function throwUnlessMissing(res: ApiResult, objectName: string) {
+    if (res.error && !failedWith(res, 'NotFound')) {
+        throw new Error(`HeadObject error for "${objectName}": ${res.error.name}: ${res.error.message}`);
     }
 }
 
@@ -264,7 +264,6 @@ Then(
         storageClass: string,
         site: string,
     ) {
-        this.resetCommand();
         useSiteIdentity(site);
         try {
             await verifyObjectLocation.call(this, objName, objectTransitionStatus, storageClass);
@@ -285,7 +284,6 @@ When(
     { timeout: 5 * 60 * 1000 },
     async function (this: Zenko, site: string) {
         useSiteIdentity(site);
-        this.resetCommand();
         this.addToSaved('accountName', Zenko.sites['source'].accountName);
 
         // At this point, the role may take some time to be propagated
@@ -430,7 +428,6 @@ Given('access keys for the replicated account', { timeout: 360000 }, async () =>
 When(
     'i restore object {string} for {int} days on {string} site',
     async function (this: Zenko, objectName: string, days: number, site: string) {
-        this.resetCommand();
         useSiteIdentity(site);
         await restoreObject.call(this, objectName, days);
     },
@@ -443,15 +440,13 @@ Given('a {string} bucket on {string} site', async function (this: Zenko, version
 
 When('i delete object {string} on {string} site', async function (this: Zenko, objectName: string, site: string) {
     useSiteIdentity(site);
-    this.resetCommand();
-    this.addCommandParameter({ bucket: this.getSaved<string>('bucketName') });
-    this.addCommandParameter({ key: objectName });
-    const versionId = this.getLatestObjectVersion(objectName);
-    if (versionId) {
-        this.addCommandParameter({ versionId });
-    }
-    const result = await S3.deleteObject(this.getCommandParameters());
-    assert.ifError(result.err);
+    await this.s3.send(
+        new DeleteObjectCommand({
+            Bucket: this.getSaved<string>('bucketName'),
+            Key: objectName,
+            VersionId: this.getLatestObjectVersion(objectName) || undefined,
+        }),
+    );
 });
 
 When(
@@ -459,7 +454,7 @@ When(
     async function (this: Zenko, objectName: string, sizeBytes: number, site: string) {
         useSiteIdentity(site);
         const result = await putObject(this, objectName, undefined, sizeBytes);
-        assert.ifError(result?.stderr || result?.err);
+        assert.ifError(result.error);
     },
 );
 
@@ -477,7 +472,7 @@ Then(
             const res = await headObjectOnSite(this, objectName, site);
             throwUnlessMissing(res, objectName);
 
-            const exists = !res.err;
+            const exists = !res.error;
             if (exists === shouldExist) {
                 return;
             }
@@ -503,11 +498,8 @@ Then(
         while (Date.now() - start < timeout) {
             const res = await headObjectOnSite(this, objectName, site);
             throwUnlessMissing(res, objectName);
-            if (!res.err) {
-                assert(res.stdout);
-                const parsed = safeJsonParse<{ ETag: string | undefined }>(res.stdout);
-                assert(parsed.ok);
-                seen = parsed.result?.ETag;
+            if (!res.error) {
+                seen = res.data?.ETag;
                 if (seen?.replace(/"/g, '') === expected.replace(/"/g, '')) {
                     return;
                 }
