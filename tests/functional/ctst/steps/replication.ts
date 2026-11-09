@@ -148,9 +148,9 @@ async function pollReplicationOutcome(
 
 /**
  * For CRR cascade destinations the destination bucket lives on the cascade
- * account and the S3 endpoint is the source Zenko itself. Build a
- * destination-account-aware S3 client + look up the cascade-created bucket
- * name from world state.
+ * account and the S3 endpoint is the source Zenko itself. Use an S3 client of
+ * the destination account + look up the cascade-created bucket name from
+ * world state.
  */
 function getCRRReplicaContext(
     world: Zenko,
@@ -164,18 +164,11 @@ function getCRRReplicaContext(
     const info = cascadeInfo[location];
     return {
         destinationBucket: cascadeBuckets[location],
-        awsS3Client: new S3Client({
-            region: 'us-east-1',
-            endpoint: 'http://s3.zenko.local',
-            credentials: {
-                accessKeyId: info.AccessKeyId,
-                secretAccessKey: info.SecretAccessKey,
-                sessionToken: info.SessionToken,
-            },
-            tls: false,
-            maxAttempts: 1,
-            forcePathStyle: true,
-        }),
+        awsS3Client: world.awsClientsFor({
+            accessKeyId: info.AccessKeyId,
+            secretAccessKey: info.SecretAccessKey,
+            sessionToken: info.SessionToken,
+        }).s3,
     };
 }
 

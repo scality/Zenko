@@ -958,9 +958,14 @@ export default class Zenko extends World<ZenkoWorldParameters> {
         }
     }
 
-    // Clients of the current identity, on the endpoint of the scenario's HTTPS switch
+    // Clients of the current identity
     private currentAwsClients(allowMissingCredentials = false): AwsClients {
-        const credentials = allowMissingCredentials ? this.findCredentials() : this.credentials;
+        return this.awsClientsFor(allowMissingCredentials ? this.findCredentials() : this.credentials);
+    }
+
+    // Clients of the given credentials, on the endpoint of the scenario's HTTPS switch.
+    // Unlike useIdentity, this leaves the identity of the next steps as it is.
+    awsClientsFor(credentials: AwsCredentialIdentity | undefined): AwsClients {
         const endpoint = {
             subdomain: this.parameters.subdomain,
             https: this.https,
