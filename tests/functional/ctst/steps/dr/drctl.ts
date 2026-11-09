@@ -20,7 +20,9 @@ type InstallConfig = {
     kafkaPersistenceStorageClassName?: string;
     kafkaPersistenceAnnotations?: string;
     kafkaPersistenceSelector?: string;
-    locations?: string;
+    filterLocations?: string;
+    filterEntities?: boolean;
+    filterMetastore?: boolean;
     s3Bucket?: string;
 
     prometheusExternalIps?: string;
