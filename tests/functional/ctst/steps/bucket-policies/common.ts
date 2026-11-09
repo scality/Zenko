@@ -19,7 +19,13 @@ import {
     runActionAgainstBucket,
 } from 'steps/utils/utils';
 import assert from 'assert';
-import { Identity, S3 } from 'cli-testing';
+import { Identity } from 'cli-testing';
+import {
+    CreateMultipartUploadCommand,
+    PutBucketPolicyCommand,
+    PutObjectLegalHoldCommand,
+    PutObjectRetentionCommand,
+} from '@aws-sdk/client-s3';
 import {
     AttachRolePolicyCommand,
     AttachUserPolicyCommand,
@@ -27,7 +33,7 @@ import {
     DetachRolePolicyCommand,
     DetachUserPolicyCommand,
 } from '@aws-sdk/client-iam';
-import { extractPropertyFromResults, randomString } from 'common/utils';
+import { randomString } from 'common/utils';
 
 Given('an action {string}', function (this: Zenko, apiName: string) {
     // dynamically know the config based on the action
@@ -212,11 +218,12 @@ Given('a policy granting full access to the objects and read access to the bucke
     basePolicy.Statement[1].Principal.AWS = [principal];
     basePolicy.Statement[1].Resource = [resources.object];
 
-    const result = await S3.putBucketPolicy({
-        bucket: this.getSaved<string>('bucketName'),
-        policy: JSON.stringify(basePolicy),
-    });
-    assert.ifError(result.stderr || result.err);
+    await this.s3.send(
+        new PutBucketPolicyCommand({
+            Bucket: this.getSaved<string>('bucketName'),
+            Policy: JSON.stringify(basePolicy),
+        }),
+    );
     this.useSavedIdentity();
 });
 
@@ -240,8 +247,7 @@ Given(
 Given('a retention date set to {string} days', function (this: Zenko, retentionDays: string) {
     const currentDate = new Date();
     const targetDate = new Date(currentDate.getTime() + parseInt(retentionDays, 10) * 24 * 60 * 60 * 1000);
-    const retentionDate = targetDate.toISOString();
-    this.addToSaved('retention', `Mode=GOVERNANCE,RetainUntilDate=${retentionDate}`);
+    this.addToSaved('retention', { Mode: 'GOVERNANCE', RetainUntilDate: targetDate });
 });
 
 Given(
@@ -320,11 +326,12 @@ Given(
         if (conditionForPolicy) {
             basePolicy.Statement[0].Condition = conditionForPolicy;
         }
-        const result = await S3.putBucketPolicy({
-            bucket: this.getSaved<string>('bucketName'),
-            policy: JSON.stringify(basePolicy),
-        });
-        assert.ifError(result.stderr || result.err);
+        await this.s3.send(
+            new PutBucketPolicyCommand({
+                Bucket: this.getSaved<string>('bucketName'),
+                Policy: JSON.stringify(basePolicy),
+            }),
+        );
         this.useSavedIdentity();
     },
 );
@@ -389,12 +396,13 @@ Given('an environment setup for the API', async function (this: Zenko) {
         case 'AbortMultipartUpload':
         case 'UploadPart':
             const objectKey = `multipartUpload-${randomString()}`;
-            const initiateMPUResult = await S3.createMultipartUpload({
-                bucket: this.getSaved<string>('bucketName'),
-                key: objectKey,
-            });
-            assert.ifError(initiateMPUResult.stderr || initiateMPUResult.err);
-            this.addToSaved('uploadId', extractPropertyFromResults<string>(initiateMPUResult, 'UploadId'));
+            const { UploadId } = await this.s3.send(
+                new CreateMultipartUploadCommand({
+                    Bucket: this.getSaved<string>('bucketName'),
+                    Key: objectKey,
+                }),
+            );
+            this.addToSaved('uploadId', UploadId);
             this.addToSaved('objectName', objectKey);
             break;
         case 'UploadPartCopy':
@@ -404,37 +412,36 @@ Given('an environment setup for the API', async function (this: Zenko) {
             this.addToSaved('objectName', copyObjectKey);
             // create an object for the MPU as copyObject
             const objectKeyCopy = `multipartUpload-${randomString()}`;
-            const initiateMPUResultCopy = await S3.createMultipartUpload({
-                bucket: this.getSaved<string>('bucketName'),
-                key: objectKeyCopy,
-            });
-            assert.ifError(initiateMPUResultCopy.stderr || initiateMPUResultCopy.err);
-            this.addToSaved('uploadId', extractPropertyFromResults<string>(initiateMPUResultCopy, 'UploadId'));
+            const { UploadId: copyUploadId } = await this.s3.send(
+                new CreateMultipartUploadCommand({
+                    Bucket: this.getSaved<string>('bucketName'),
+                    Key: objectKeyCopy,
+                }),
+            );
+            this.addToSaved('uploadId', copyUploadId);
             this.addToSaved('copyObject', objectKeyCopy);
             break;
         case 'GetObjectLegalHold':
-            const objectLegalHoldConfigResult = await S3.putObjectLegalHold({
-                bucket: this.getSaved<string>('bucketName'),
-                key: this.getSaved<string>('objectName'),
-                legalHold: 'Status=ON',
-            });
-            assert.ifError(objectLegalHoldConfigResult.stderr || objectLegalHoldConfigResult.err);
+            await this.s3.send(
+                new PutObjectLegalHoldCommand({
+                    Bucket: this.getSaved<string>('bucketName'),
+                    Key: this.getSaved<string>('objectName'),
+                    LegalHold: { Status: 'ON' },
+                }),
+            );
             break;
         case 'GetObjectRetention':
-            const objectRetentionResult = await S3.putObjectRetention({
-                bucket: this.getSaved<string>('bucketName'),
-                key: this.getSaved<string>('objectName'),
-                retention: 'Mode=GOVERNANCE,RetainUntilDate=2080-01-01T00:00:00Z',
-                bypassGovernanceRetention: 'true',
-            });
-            assert.ifError(objectRetentionResult.stderr || objectRetentionResult.err);
-            break;
-        case 'PutObjectRetention':
-            this.addCommandParameter({ bypassGovernanceRetention: 'true' });
+            await this.s3.send(
+                new PutObjectRetentionCommand({
+                    Bucket: this.getSaved<string>('bucketName'),
+                    Key: this.getSaved<string>('objectName'),
+                    Retention: { Mode: 'GOVERNANCE', RetainUntilDate: new Date('2080-01-01T00:00:00Z') },
+                    BypassGovernanceRetention: true,
+                }),
+            );
             break;
         case 'CreateMultipartUpload':
             this.addToSaved('objectName', `objectforbptests-${randomString()}`);
-            this.addCommandParameter({ key: this.getSaved<string>('objectName') });
             break;
         default:
             break;
@@ -509,34 +516,29 @@ Then('the authorization result is correct', function (this: Zenko) {
         // In this case, we only consider the Identity part.
         isAllowed = authI === AuthorizationType.ALLOW;
     }
+    const result = this.getResult<{ Errors?: { Code?: string }[] }>();
     if (!isAllowed) {
         // special case: DeleteObjects always returns code 200
         // if the API is allowed but additional checks are denied.
         if (action.subAuthorizationChecks) {
             assert.strictEqual(
-                this.getResult().stdout?.includes('AccessDenied') || this.getResult().err?.includes('AccessDenied'),
+                result.error?.name === 'AccessDenied' ||
+                    !!result.data?.Errors?.some(error => error.Code === 'AccessDenied'),
                 true,
             );
         } else if (action.action === 'HeadObject' || action.action === 'HeadBucket') {
-            assert.strictEqual(
-                this.getResult().err?.includes('AccessDenied') ||
-                    this.getResult().err?.includes('403') ||
-                    this.getResult().statusCode === 403,
-                true,
-            );
+            // HEAD responses have no body, so the error is only known by its status
+            assert.strictEqual(result.error?.$metadata?.httpStatusCode, 403);
         } else {
-            assert.strictEqual(this.getResult().err?.includes('AccessDenied'), true);
+            assert.strictEqual(result.error?.name, 'AccessDenied');
+        }
+    } else if (action.expectedResultOnAllowTest) {
+        // Once authorized, the minimal request can still fail on its content or a missing
+        // resource: that known error also means it was allowed
+        if (result.error) {
+            assert.strictEqual(result.error.name, action.expectedResultOnAllowTest);
         }
     } else {
-        if (action.expectedResultOnAllowTest) {
-            assert.strictEqual(
-                this.getResult().err?.includes(action.expectedResultOnAllowTest) ||
-                    this.getResult().stdout?.includes(action.expectedResultOnAllowTest) ||
-                    this.getResult().err === null,
-                true,
-            );
-        } else {
-            assert.strictEqual(this.getResult().err === null || this.getResult().err === undefined, true);
-        }
+        assert.ifError(result.error);
     }
 });

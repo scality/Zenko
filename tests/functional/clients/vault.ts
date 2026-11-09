@@ -29,9 +29,21 @@ export interface RolesForWebIdentity {
     };
 }
 
+// vaultclient's errors are plain { code, description } objects: name them after their
+// code, like AWS SDK errors
+function toError(err: unknown): Error {
+    if (err instanceof Error) {
+        return err;
+    }
+    const { code, description } = err as { code?: string; description?: string };
+    const error = new Error(description ?? code);
+    error.name = code ?? error.name;
+    return error;
+}
+
 // vaultclient only takes callbacks
 function call<T>(fn: (callback: (err: unknown, data: T) => void) => void): Promise<T> {
-    return new Promise<T>((resolve, reject) => fn((err, data) => (err ? reject(err) : resolve(data))));
+    return new Promise<T>((resolve, reject) => fn((err, data) => (err ? reject(toError(err)) : resolve(data))));
 }
 
 /**
@@ -88,6 +100,17 @@ export class VaultClient {
 
     async getRolesForWebIdentity(webIdentityToken: string, marker?: string): Promise<RolesForWebIdentity> {
         return call(cb => this.client.getRolesForWebIdentity(webIdentityToken, { maxItems: 1000, marker }, cb));
+    }
+
+    // Quotas of the signer's own account, so sign as its storage manager: Vault
+    // refuses them from the admin.
+
+    async updateAccountQuota(quota: number): Promise<{ quota?: string }> {
+        return call(cb => this.client.updateAccountQuota('', quota, cb));
+    }
+
+    async deleteAccountQuota(): Promise<void> {
+        await call(cb => this.client.deleteAccountQuota('', cb));
     }
 
     // Auth API, with a regular user's credentials and iamOnAdminRoutes
