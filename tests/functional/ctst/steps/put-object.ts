@@ -24,7 +24,7 @@ Given(
             Array.from({ length: numberOfThread }, async () => {
                 for (let i = 0; i < numberOfVerionPerThread; i++) {
                     const { error } = await settle(
-                        this.s3.send(
+                        this.s3Client.send(
                             new PutObjectCommand({
                                 Bucket: bucketName,
                                 Key: objectName,
@@ -56,7 +56,7 @@ Then(
         }
 
         const bucketName = this.getSaved<string>('bucketName');
-        const { Contents } = await this.s3.send(
+        const { Contents } = await this.s3Client.send(
             new ListObjectsV2Command({
                 Bucket: bucketName,
                 Prefix: objectName,
@@ -71,7 +71,7 @@ Then(
         const object = Contents![0];
         assert.ok(object.Key, `Object in bucket ${bucketName} has no Key: ${JSON.stringify(object)}`);
 
-        const { versions } = await listAllObjectVersions(this, bucketName, object.Key);
+        const { versions } = await listAllObjectVersions(this.s3Client, bucketName, object.Key);
         assert.ok(versions.length, `No versions found in bucket ${bucketName} for object ${object.Key}`);
         assert.equal(
             versions.length,

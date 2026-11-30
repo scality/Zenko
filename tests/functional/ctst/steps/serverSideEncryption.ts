@@ -20,7 +20,7 @@ When(
         }
         this.setResult(
             await settle(
-                this.s3.send(
+                this.s3Client.send(
                     new PutBucketEncryptionCommand({
                         Bucket: this.getSaved<string>('bucketName'),
                         ServerSideEncryptionConfiguration: {
@@ -43,7 +43,7 @@ When(
 When('the user gets bucket encryption', async function (this: Zenko) {
     this.setResult(
         await settle(
-            this.s3.send(
+            this.s3Client.send(
                 new GetBucketEncryptionCommand({
                     Bucket: this.getSaved<string>('bucketName'),
                 }),
@@ -58,7 +58,7 @@ Then(
         if (!algo) {
             return;
         }
-        const { ServerSideEncryptionConfiguration } = await this.s3.send(
+        const { ServerSideEncryptionConfiguration } = await this.s3Client.send(
             new GetBucketEncryptionCommand({
                 Bucket: this.getSaved<string>('bucketName'),
             }),
@@ -82,7 +82,7 @@ Then(
 );
 
 When('the user deletes bucket encryption', async function (this: Zenko) {
-    await this.s3.send(new DeleteBucketEncryptionCommand({ Bucket: this.getSaved<string>('bucketName') }));
+    await this.s3Client.send(new DeleteBucketEncryptionCommand({ Bucket: this.getSaved<string>('bucketName') }));
 });
 
 When(
@@ -93,7 +93,7 @@ When(
         this.addToSaved('objectBody', SSE_TEST_BODY);
         const bucket = this.getSaved<string>('bucketName');
         const result = await settle(
-            this.s3.send(
+            this.s3Client.send(
                 new PutObjectCommand({
                     Bucket: bucket,
                     Key: objectName,
@@ -141,7 +141,7 @@ Then(
         const bucket = this.getSaved<string>('bucketName');
         const objectName = this.getSaved<string>('objectName');
         const expectedBody = this.getSaved<string>('objectBody');
-        const resp = await this.s3.send(new GetObjectCommand({ Bucket: bucket, Key: objectName }));
+        const resp = await this.s3Client.send(new GetObjectCommand({ Bucket: bucket, Key: objectName }));
         const body = await resp.Body!.transformToString();
         assert.strictEqual(body, expectedBody, 'GetObject: body content mismatch');
 
@@ -188,8 +188,8 @@ Then('it should fail with error {string}', function (this: Zenko, expectedError:
 Then('objects {string} and {string} share the same KMS key', async function (this: Zenko, objA: string, objB: string) {
     const bucket = this.getSaved<string>('bucketName');
     const [respA, respB] = await Promise.all([
-        this.s3.send(new GetObjectCommand({ Bucket: bucket, Key: objA })),
-        this.s3.send(new GetObjectCommand({ Bucket: bucket, Key: objB })),
+        this.s3Client.send(new GetObjectCommand({ Bucket: bucket, Key: objA })),
+        this.s3Client.send(new GetObjectCommand({ Bucket: bucket, Key: objB })),
     ]);
     // Only the metadata is used, release the connections of the bodies
     await Promise.all([respA, respB].map(resp => resp.Body?.transformToWebStream().cancel()));

@@ -12,7 +12,7 @@ async function getObjectAttributes(world: Zenko, objectName: string, attributes:
 
     world.setResult(
         await settle(
-            world.s3.send(
+            world.s3Client.send(
                 new GetObjectAttributesExtendedCommand({
                     Bucket: bucketName,
                     Key: objectName,

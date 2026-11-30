@@ -179,7 +179,7 @@ Then('manifest and tar containing object {string} should exist', async function 
 
 Then('object {string} should have the same data', async function (this: Zenko, objectName: string) {
     const objName = objectName || this.getSaved<string>('objectName');
-    const { Body } = await this.s3.send(
+    const { Body } = await this.s3Client.send(
         new GetObjectCommand({
             Bucket: this.getSaved<string>('bucketName'),
             Key: objName,
@@ -260,7 +260,7 @@ Then(
         const versionId = this.getLatestObjectVersion(objName) || undefined;
         let secondsPassed = 0;
         while (secondsPassed < seconds) {
-            const head = await this.s3.send(
+            const head = await this.s3Client.send(
                 new HeadObjectCommand({
                     Bucket: this.getSaved<string>('bucketName'),
                     Key: objName,
@@ -310,7 +310,7 @@ When('i wait for {int} days', { timeout: 10 * 60 * 1000 }, async function (this:
 
 Then('object {string} should expire in {int} days', async function (this: Zenko, objectName: string, days: number) {
     const objName = objectName || this.getSaved<string>('objectName');
-    const head = await this.s3.send(
+    const head = await this.s3Client.send(
         new HeadObjectCommand({
             Bucket: this.getSaved<string>('bucketName'),
             Key: objName,

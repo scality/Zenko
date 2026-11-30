@@ -11,7 +11,6 @@ import {
     PutObjectTaggingCommand,
 } from '@aws-sdk/client-s3';
 import { Given, setDefaultTimeout, Then, When } from '@cucumber/cucumber';
-import { Identity, IdentityEnum } from 'cli-testing';
 import Zenko from 'world/Zenko';
 import { parseGoDuration, sleep, randomString } from './utils';
 import { failedWith, settle } from './result';
@@ -50,7 +49,7 @@ export async function cleanS3Bucket(world: Zenko, bucketName: string): Promise<v
         // Do not try to clean a bucket with compliance retention
         return;
     }
-    Identity.useIdentity(IdentityEnum.ACCOUNT, world.getSaved<string>('accountName') || world.parameters.AccountName);
+    const s3 = Zenko.getAccount(world.getSaved<string>('accountName') || world.parameters.AccountName).s3Client;
     // Best effort: objects under retention cannot be deleted, so neither can their bucket
     const bestEffort = async (what: string, request: Promise<unknown>) => {
         const { error } = await settle(request);
@@ -60,28 +59,26 @@ export async function cleanS3Bucket(world: Zenko, bucketName: string): Promise<v
     };
     const createdObjects = world.getCreatedObjects();
     if (createdObjects !== undefined) {
-        const { versions, deleteMarkers } = await listAllObjectVersions(world, bucketName);
+        const { versions, deleteMarkers } = await listAllObjectVersions(s3, bucketName);
         await Promise.all(
             [...versions, ...deleteMarkers].map(obj =>
                 bestEffort(
                     'delete an object',
-                    world.s3.send(
-                        new DeleteObjectCommand({ Bucket: bucketName, Key: obj.Key, VersionId: obj.VersionId }),
-                    ),
+                    s3.send(new DeleteObjectCommand({ Bucket: bucketName, Key: obj.Key, VersionId: obj.VersionId })),
                 ),
             ),
         );
     }
     await bestEffort(
         'delete the replication',
-        world.s3.send(
+        s3.send(
             new DeleteBucketReplicationCommand({
                 Bucket: bucketName,
             }),
         ),
     );
-    await bestEffort('delete the lifecycle', world.s3.send(new DeleteBucketLifecycleCommand({ Bucket: bucketName })));
-    await bestEffort('delete the bucket', world.s3.send(new DeleteBucketCommand({ Bucket: bucketName })));
+    await bestEffort('delete the lifecycle', s3.send(new DeleteBucketLifecycleCommand({ Bucket: bucketName })));
+    await bestEffort('delete the bucket', s3.send(new DeleteBucketCommand({ Bucket: bucketName })));
 }
 
 async function addMultipleObjects(
@@ -113,7 +110,7 @@ async function addUserMetadataToObject(this: Zenko, objectName: string | undefin
     const objName = objectName || this.getSaved<string>('objectName');
     const bucketName = this.getSaved<string>('bucketName');
     return settle(
-        this.s3.send(
+        this.s3Client.send(
             new CopyObjectCommand({
                 Bucket: bucketName,
                 Key: objName,
@@ -160,7 +157,7 @@ Given('{int} additional accounts', async function (this: Zenko, count: number) {
 async function setBucketVersioning(world: Zenko, versioning: string) {
     world.addToSaved('bucketVersioning', versioning);
     if (versioning !== 'Non versioned') {
-        await world.s3.send(
+        await world.s3Client.send(
             new PutBucketVersioningCommand({
                 Bucket: world.getSaved<string>('bucketName'),
                 VersioningConfiguration: { Status: versioning === 'Versioned' ? 'Enabled' : 'Suspended' },
@@ -171,7 +168,7 @@ async function setBucketVersioning(world: Zenko, versioning: string) {
 
 async function createBucket(world: Zenko, versioning: string, bucketName: string) {
     world.addToSaved('bucketName', bucketName);
-    await world.s3.send(new CreateBucketCommand({ Bucket: bucketName }));
+    await world.s3Client.send(new CreateBucketCommand({ Bucket: bucketName }));
     await setBucketVersioning(world, versioning);
 }
 
@@ -234,9 +231,9 @@ Given(
     '{int} objects {string} of size {int} bytes on {string} site',
     async function (this: Zenko, numberObjects: number, objectName: string, sizeBytes: number, site: string) {
         if (site === 'DR') {
-            Identity.useIdentity(IdentityEnum.ACCOUNT, `${Zenko.sites['source'].accountName}-replicated`);
+            this.useIdentity(Zenko.getAccount(`${this.parameters.AccountName}-replicated`));
         } else {
-            Identity.useIdentity(IdentityEnum.ACCOUNT, Zenko.sites['source'].accountName);
+            this.useIdentity(Zenko.getAccount(this.parameters.AccountName));
         }
         const result = await addMultipleObjects.call(this, numberObjects, objectName, sizeBytes);
         assert.ifError(result?.error);
@@ -254,7 +251,7 @@ Given(
 Given(
     'a tag on object {string} with key {string} and value {string}',
     async function (this: Zenko, objectName: string, tagKey: string, tagValue: string) {
-        await this.s3.send(
+        await this.s3Client.send(
             new PutObjectTaggingCommand({
                 Bucket: this.getSaved<string>('bucketName'),
                 Key: objectName,
@@ -266,14 +263,14 @@ Given(
 );
 
 Given('SSL is {string} for S3 API calls', function (this: Zenko, ssl: string) {
-    this.useHttps(ssl === 'enabled');
+    this.endpointOverride = ssl === 'enabled' ? { https: true, port: '443' } : { https: false, port: '80' };
     this.logger.debug(`SSL is ${ssl}`);
 });
 
 Then(
     'object {string} should have the tag {string} with value {string}',
     async function (this: Zenko, objectName: string, tagKey: string, tagValue: string) {
-        const { TagSet } = await this.s3.send(
+        const { TagSet } = await this.s3Client.send(
             new GetObjectTaggingCommand({
                 Bucket: this.getSaved<string>('bucketName'),
                 Key: objectName,
@@ -287,7 +284,7 @@ Then(
 Then(
     'object {string} should have the user metadata with key {string} and value {string}',
     async function (this: Zenko, objectName: string, userMDKey: string, userMDValue: string) {
-        const { Metadata } = await this.s3.send(
+        const { Metadata } = await this.s3Client.send(
             new HeadObjectCommand({
                 Bucket: this.getSaved<string>('bucketName'),
                 Key: objectName,
@@ -332,7 +329,7 @@ Then(
 
 When('i delete object {string}', async function (this: Zenko, objectName: string) {
     const objName = getObjectNameWithBackendFlakiness.call(this, objectName) || this.getSaved<string>('objectName');
-    await this.s3.send(
+    await this.s3Client.send(
         new DeleteObjectCommand({
             Bucket: this.getSaved<string>('bucketName'),
             Key: objName,
@@ -459,7 +456,6 @@ Given('an object {string} that {string}', async function (this: Zenko, objectNam
 When(
     'the user tries to perform the current S3 action on the bucket {int} times with a {int} ms delay',
     async function (this: Zenko, numberOfRuns: number, delay: number) {
-        this.useSavedIdentity();
         const action = {
             ...this.getSaved<ActionPermissionsType>('currentAction'),
         };
@@ -518,7 +514,6 @@ Then('the http response code is {int}', function (this: Zenko, expectedStatus: n
 });
 
 Then('the operation finished without error', function (this: Zenko) {
-    this.useSavedIdentity();
     assert.ifError(this.getResult().error);
 });
 

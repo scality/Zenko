@@ -15,15 +15,15 @@ import {
 } from '@aws-sdk/client-s3';
 import { GetMetadataCommand, PutMetadataCommand } from '@scality/cloudserverclient';
 import type { Backend, ObjectMDData, ReplicationInfo } from 'arsenal/build/lib/models/ObjectMD';
-import { IdentityEnum, Identity } from 'cli-testing';
 import assert from 'assert';
-import Zenko from '../world/Zenko';
+import Zenko, { Site } from '../world/Zenko';
 import { getLocationConfigSecretName, getLocationConfigs, getZenkoVersion } from 'steps/utils/kubernetes';
 import { getObject, headObject, putBucketReplicationRaw } from 'steps/utils/utils';
 import { assertBudgetFitsStepTimeout, randomString } from 'common/utils';
 import constants from 'common/constants';
 import { replicationLockTags } from 'common/hooks';
 import { CRRAccountInfo } from './crrCascade';
+import { awsClients } from 'clients/aws';
 
 type ReplicationOutcome = 'succeed' | 'fail' | 'never happen';
 
@@ -136,9 +136,9 @@ async function pollReplicationOutcome(
 
 /**
  * For CRR cascade destinations the destination bucket lives on the cascade
- * account and the S3 endpoint is the source Zenko itself. Build a
- * destination-account-aware S3 client + look up the cascade-created bucket
- * name from world state.
+ * account and the S3 endpoint is the source Zenko itself. Use an S3 client of
+ * the destination account + look up the cascade-created bucket name from
+ * world state.
  */
 function getCRRReplicaContext(
     world: Zenko,
@@ -152,18 +152,14 @@ function getCRRReplicaContext(
     const info = cascadeInfo[location];
     return {
         destinationBucket: cascadeBuckets[location],
-        awsS3Client: new S3Client({
-            region: 'us-east-1',
-            endpoint: 'http://s3.zenko.local',
-            credentials: {
+        awsS3Client: awsClients(
+            {
                 accessKeyId: info.AccessKeyId,
                 secretAccessKey: info.SecretAccessKey,
                 sessionToken: info.SessionToken,
             },
-            tls: false,
-            maxAttempts: 1,
-            forcePathStyle: true,
-        }),
+            Zenko.endpointOf(Site.PRIMARY),
+        ).s3Client,
     };
 }
 
@@ -276,13 +272,12 @@ When(
         const siteName = site ?? this.getSaved<string[]>('replicationLocations')?.[0];
         const zenkoVersion = await getZenkoVersion(this);
         const s3utilsVersion = zenkoVersion.spec.versions.s3utils;
-        const credentials = Identity.getCredentialsForIdentity(IdentityEnum.ACCOUNT, accountName);
-        assert(credentials?.accessKeyId, `no credentials for account '${accountName}'`);
+        const { credentials } = Zenko.getAccount(accountName);
         assert(
             !credentials.sessionToken,
             `crrExistingObjects.js needs access keys, '${accountName}' has session credentials`,
         );
-        const subDomain = credentials.subDomain || this.parameters.subdomain || constants.DEFAULT_SUBDOMAIN;
+        const subDomain = this.parameters.subdomain || constants.DEFAULT_SUBDOMAIN;
 
         const env = [
             { name: 'ACCESS_KEY', value: credentials.accessKeyId },
@@ -360,7 +355,7 @@ function replicationInfoShape(info: ReplicationInfo | undefined) {
 
 When('the replication info of the object is saved', async function (this: Zenko) {
     const objectName = this.getSaved<string>('objectName');
-    const { Body } = await this.backbeatRoutes.send(
+    const { Body } = await this.backbeatRoutesClient.send(
         new GetMetadataCommand({
             Bucket: this.getSaved<string>('bucketName'),
             Key: objectName,
@@ -383,7 +378,7 @@ Given(
         assert.strictEqual(locations?.length, 1, 'the pre-2.16 format has one destination bucket');
         const site = locations[0];
 
-        const backbeatRoutes = this.backbeatRoutes;
+        const backbeatRoutes = this.backbeatRoutesClient;
         const versionId = this.getLatestObjectVersion(objectName);
         const { Body } = await backbeatRoutes.send(
             new GetMetadataCommand({
@@ -429,7 +424,7 @@ Then(
         const bucket = this.getSaved<string>('bucketName');
         const objectName = this.getSaved<string>('objectName');
         const locations = this.getSaved<string[]>('replicationLocations');
-        const backbeatRoutes = this.backbeatRoutes;
+        const backbeatRoutes = this.backbeatRoutesClient;
         const { Body } = await backbeatRoutes.send(
             new GetMetadataCommand({
                 Bucket: bucket,
@@ -441,7 +436,7 @@ Then(
 
         // Same bucket, same rules, same size: only the writer differs.
         const referenceName = `${objectName}-reference`;
-        const { VersionId: referenceVersionId } = await this.s3.send(
+        const { VersionId: referenceVersionId } = await this.s3Client.send(
             new PutObjectCommand({
                 Bucket: bucket,
                 Key: referenceName,
@@ -472,7 +467,7 @@ Then('the {string} backend of the object should be unchanged', async function (t
     const saved = findBackend(this.getSaved<ReplicationInfo>('savedReplicationInfo'), site);
     assert(saved, `no '${site}' backend saved before the job`);
     const objectName = this.getSaved<string>('objectName');
-    const { Body } = await this.backbeatRoutes.send(
+    const { Body } = await this.backbeatRoutesClient.send(
         new GetMetadataCommand({
             Bucket: this.getSaved<string>('bucketName'),
             Key: objectName,
@@ -546,11 +541,15 @@ Given('CRR replication accounts are registered', function (this: Zenko) {
         const raw = process.env[varName];
         assert.ok(raw, `${varName} must be set`);
         const info = JSON.parse(raw) as CRRAccountInfo;
-        Identity.addIdentity(IdentityEnum.ACCOUNT, loc!, {
-            accessKeyId: info.AccessKeyId,
-            secretAccessKey: info.SecretAccessKey,
-            sessionToken: info.SessionToken,
-        });
+        Zenko.saveAccount(
+            loc!,
+            {
+                accessKeyId: info.AccessKeyId,
+                secretAccessKey: info.SecretAccessKey,
+                sessionToken: info.SessionToken,
+            },
+            Site.PRIMARY,
+        );
         infoByLocation[loc!] = info;
     }
 
@@ -658,7 +657,7 @@ Then('the object should not be replicated to {string}', async function (this: Ze
 Then(
     'getBucketReplication should return a {string} configuration with {int} rules',
     async function (this: Zenko, format: string, expectedCount: number) {
-        const { ReplicationConfiguration } = await this.s3.send(
+        const { ReplicationConfiguration } = await this.s3Client.send(
             new GetBucketReplicationCommand({ Bucket: this.getSaved<string>('bucketName') }),
         );
         const rules = ReplicationConfiguration?.Rules ?? [];
@@ -680,7 +679,7 @@ Then(
 Then(
     'getBucketReplication rule {int} should have StorageClass {string}',
     async function (this: Zenko, ruleIndex: number, expectedStorageClass: string) {
-        const { ReplicationConfiguration } = await this.s3.send(
+        const { ReplicationConfiguration } = await this.s3Client.send(
             new GetBucketReplicationCommand({ Bucket: this.getSaved<string>('bucketName') }),
         );
         const rules = ReplicationConfiguration?.Rules ?? [];

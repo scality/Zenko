@@ -89,7 +89,7 @@ When('I put an object with an injected traceparent', async function (this: Zenko
     assert.ok(bucketName, 'No bucketName saved from a previous step');
 
     const { traceparent, traceId } = generateTraceContext();
-    const client = this.s3;
+    const client = this.s3Client;
     injectTraceparent(client, traceparent);
     await client.send(
         new PutObjectCommand({

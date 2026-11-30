@@ -21,7 +21,7 @@ async function listObjectsV2WithOptionalAttributes(world: Zenko, optionalAttribu
 
     world.setResult(
         await settle(
-            world.s3.send(
+            world.s3Client.send(
                 new ListObjectsV2ExtendedCommand({
                     Bucket: bucketName,
                     ObjectAttributes: optionalAttrsList,

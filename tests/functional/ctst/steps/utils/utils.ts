@@ -24,9 +24,9 @@ import {
     LifecycleRule,
     ObjectLockRetentionMode,
 } from '@aws-sdk/client-s3';
-import { Identity } from 'cli-testing';
 import { sleep, randomString } from 'common/utils';
 import Zenko from 'world/Zenko';
+import { awsClients } from 'clients/aws';
 import { ApiResult, settle } from 'common/result';
 import assert from 'assert';
 import constants from 'common/constants';
@@ -159,25 +159,20 @@ function actionInput(world: Zenko, action: string): Record<string, unknown> {
 
 type S3Command = Parameters<s3.S3Client['send']>[0];
 
+// Runs the action as the entity of the scenario
 async function runActionAgainstBucket(world: Zenko, action: string) {
-    world.useSavedIdentity();
-    const userCredentials = Identity.getCurrentCredentials();
-    if (!userCredentials) {
-        throw new Error(
-            'User credentials not set. Make sure the `IAMSession` and `AssumedSession` world parameter are defined.',
-        );
-    }
+    const { entity } = world;
     switch (action) {
         case 'MetadataSearch': {
             world.setResult(
-                await world.metadataSearchResponseCode(userCredentials, world.getSaved<string>('bucketName')),
+                await world.metadataSearchResponseCode(entity.credentials, world.getSaved<string>('bucketName')),
             );
             break;
         }
         case 'PutObjectVersion': {
             world.setResult(
                 await world.putObjectVersionResponseCode(
-                    userCredentials,
+                    entity.credentials,
                     world.getSaved<string>('bucketName'),
                     world.getSaved<string>('objectName'),
                 ),
@@ -191,7 +186,12 @@ async function runActionAgainstBucket(world: Zenko, action: string) {
             if (!ActionCommand) {
                 throw new Error(`Action ${action} is not supported yet`);
             }
-            const result = await settle(world.s3.send(new ActionCommand(actionInput(world, action))));
+            // The SSL step sends the action over its own protocol and port
+            const s3Client = world.endpointOverride
+                ? awsClients(entity.credentials, { ...Zenko.endpointOf(entity.site), ...world.endpointOverride })
+                      .s3Client
+                : entity.s3Client;
+            const result = await settle(s3Client.send(new ActionCommand(actionInput(world, action))));
             // Release the connection of the object bodies, which are not read
             (result.data as { Body?: { destroy?: () => void } } | undefined)?.Body?.destroy?.();
             world.setResult(result);
@@ -212,7 +212,7 @@ async function createBucketWithConfiguration(
     world.addToSaved('bucketName', usedBucketName);
     world.logger.debug('Creating bucket', { bucket: usedBucketName, withObjectLock, retentionMode, withVersioning });
     try {
-        await world.s3.send(
+        await world.s3Client.send(
             new CreateBucketCommand({
                 Bucket: usedBucketName,
                 ObjectLockEnabledForBucket: withObjectLock === 'with' || undefined,
@@ -226,7 +226,7 @@ async function createBucketWithConfiguration(
     }
     // Object Lock turns versioning on, and Cloudserver refuses to change it then
     if (withVersioning === 'with' && withObjectLock !== 'with') {
-        await world.s3.send(
+        await world.s3Client.send(
             new PutBucketVersioningCommand({
                 Bucket: usedBucketName,
                 VersioningConfiguration: { Status: 'Enabled' },
@@ -235,7 +235,7 @@ async function createBucketWithConfiguration(
     }
     if (retentionMode === constants.governanceRetention || retentionMode === constants.complianceRetention) {
         world.addToSaved('objectLockMode', retentionMode);
-        await world.s3.send(
+        await world.s3Client.send(
             new PutObjectLockConfigurationCommand({
                 Bucket: usedBucketName,
                 ObjectLockConfiguration: {
@@ -271,7 +271,7 @@ async function putMpuObject(world: Zenko, parts: number = 2, objectName: string,
     world.addToSaved('objectName', objectName);
     world.logger.debug('Adding mpu object', { objectName });
 
-    const { UploadId } = await world.s3.send(
+    const { UploadId } = await world.s3Client.send(
         new CreateMultipartUploadCommand({
             Bucket: bucket,
             Key: key,
@@ -282,7 +282,7 @@ async function putMpuObject(world: Zenko, parts: number = 2, objectName: string,
     const body = objectBody(world, content);
     const uploadedParts = [];
     for (let i = 0; i < parts; i++) {
-        const { ETag } = await world.s3.send(
+        const { ETag } = await world.s3Client.send(
             new UploadPartCommand({
                 Bucket: bucket,
                 Key: key,
@@ -295,7 +295,7 @@ async function putMpuObject(world: Zenko, parts: number = 2, objectName: string,
     }
 
     const result = await settle(
-        world.s3.send(
+        world.s3Client.send(
             new CompleteMultipartUploadCommand({
                 Bucket: bucket,
                 Key: key,
@@ -314,7 +314,7 @@ async function copyObject(world: Zenko, srcObjectName?: string, dstObjectName?: 
     const key = dstObjectName || world.getSaved<string>('objectName');
 
     const result = await settle(
-        world.s3.send(
+        world.s3Client.send(
             new CopyObjectCommand({
                 Bucket: bucket,
                 Key: key,
@@ -333,7 +333,7 @@ async function putObject(world: Zenko, objectName?: string, content?: string, ob
     world.addToSaved('objectName', finalObjectName);
     world.logger.debug('Adding object', { objectName: finalObjectName });
     const result = await settle(
-        world.s3.send(
+        world.s3Client.send(
             new PutObjectCommand({
                 Bucket: world.getSaved<string>('bucketName'),
                 Key: finalObjectName,
@@ -353,12 +353,12 @@ async function putObject(world: Zenko, objectName?: string, content?: string, ob
 /**
  * Lists every version and delete marker of a bucket, over as many pages as needed
  */
-async function listAllObjectVersions(world: Zenko, bucket: string, prefix?: string) {
+async function listAllObjectVersions(client: s3.S3Client, bucket: string, prefix?: string) {
     const versions: ObjectVersion[] = [];
     const deleteMarkers: DeleteMarkerEntry[] = [];
     let page: ListObjectVersionsCommandOutput | undefined;
     do {
-        page = await world.s3.send(
+        page = await client.send(
             new ListObjectVersionsCommand({
                 Bucket: bucket,
                 Prefix: prefix,
@@ -373,7 +373,7 @@ async function listAllObjectVersions(world: Zenko, bucket: string, prefix?: stri
 }
 
 async function getObject(world: Zenko, objectKey: string, bucketName: string) {
-    const response = await world.s3.send(new GetObjectCommand({ Bucket: bucketName, Key: objectKey }));
+    const response = await world.s3Client.send(new GetObjectCommand({ Bucket: bucketName, Key: objectKey }));
     // Only the metadata is used, release the connection of the body
     response.Body?.transformToWebStream()
         .cancel()
@@ -382,7 +382,7 @@ async function getObject(world: Zenko, objectKey: string, bucketName: string) {
 }
 
 async function headObject(world: Zenko, objectKey: string, bucketName: string) {
-    return world.s3.send(new HeadObjectCommand({ Bucket: bucketName, Key: objectKey }));
+    return world.s3Client.send(new HeadObjectCommand({ Bucket: bucketName, Key: objectKey }));
 }
 
 function getAuthorizationConfiguration(world: Zenko): AuthorizationConfiguration {
@@ -398,7 +398,7 @@ async function putBucketLifecycleConfigurationWithRetry(world: Zenko, rules: Lif
     let accepted = false;
     while (!accepted) {
         try {
-            await world.s3.send(
+            await world.s3Client.send(
                 new PutBucketLifecycleConfigurationCommand({
                     Bucket: world.getSaved<string>('bucketName'),
                     LifecycleConfiguration: { Rules: rules },
@@ -477,7 +477,7 @@ async function verifyObjectLocation(
         }
 
         const { data: head, error } = await settle(
-            this.s3.send(
+            this.s3Client.send(
                 new HeadObjectCommand({
                     Bucket: bucketName,
                     Key: objName,
@@ -517,7 +517,7 @@ async function restoreObject(this: Zenko, objectName: string, days: number) {
     const objName = getObjectNameWithBackendFlakiness.call(this, objectName) || this.getSaved<string>('objectName');
     this.setResult(
         await settle(
-            this.s3.send(
+            this.s3Client.send(
                 new RestoreObjectCommand({
                     Bucket: this.getSaved<string>('bucketName'),
                     Key: objName,
@@ -535,7 +535,7 @@ async function putBucketReplicationRaw(
     replicationConfiguration: PutBucketReplicationCommandInput['ReplicationConfiguration'],
 ): Promise<ApiResult> {
     return settle(
-        this.s3.send(
+        this.s3Client.send(
             new PutBucketReplicationCommand({
                 Bucket: srcBucket,
                 ReplicationConfiguration: replicationConfiguration,

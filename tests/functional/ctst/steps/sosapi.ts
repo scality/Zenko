@@ -55,7 +55,7 @@ When('I PUT the {string} {string} XML file', async function (this: Zenko, isVali
     }
     this.setResult(
         await settle(
-            this.s3.send(
+            this.s3Client.send(
                 new PutObjectCommand({
                     Bucket: this.getSaved<string>('bucketName'),
                     Key: `${veeamPrefix}${objectKey}`,

@@ -30,29 +30,32 @@ function reportHttpStatus<Input extends object, Output extends object>(stack: Mi
     );
 }
 
+export interface AwsClients {
+    s3Client: S3Client;
+    iamClient: IAMClient;
+    stsClient: STSClient;
+    backbeatRoutesClient: BackbeatRoutesClient;
+    bucketQuotaClient: BucketQuotaClient;
+}
+
 /**
  * S3, IAM, STS, backbeat routes and bucket quota clients for one set of credentials, on <service>.<subdomain>.
  */
-export class AwsClients {
-    readonly s3: S3Client;
-    readonly iam: IAMClient;
-    readonly sts: STSClient;
-    readonly backbeatRoutes: BackbeatRoutesClient;
-    readonly bucketQuota: BucketQuotaClient;
-
-    constructor(credentials: AwsCredentialIdentity | undefined, { subdomain, https, port }: AwsEndpoint) {
-        const endpoint = (service: string) => `${https ? 'https' : 'http'}://${service}.${subdomain}:${port}`;
-        // No SDK retries: some tests assert on throttling and transient errors themselves
-        const config = { region: 'us-east-1', credentials, maxAttempts: 1 };
-        this.s3 = new S3Client({ ...config, endpoint: endpoint('s3'), forcePathStyle: true });
-        this.iam = new IAMClient({ ...config, endpoint: endpoint('iam') });
-        this.sts = new STSClient({ ...config, endpoint: endpoint('sts') });
-        this.backbeatRoutes = new BackbeatRoutesClient({ ...config, endpoint: endpoint('s3') });
-        this.bucketQuota = new BucketQuotaClient({ ...config, endpoint: endpoint('s3') });
-        reportHttpStatus(this.s3.middlewareStack);
-        reportHttpStatus(this.iam.middlewareStack);
-        reportHttpStatus(this.sts.middlewareStack);
-        reportHttpStatus(this.backbeatRoutes.middlewareStack);
-        reportHttpStatus(this.bucketQuota.middlewareStack);
-    }
+export function awsClients(credentials: AwsCredentialIdentity, { subdomain, https, port }: AwsEndpoint): AwsClients {
+    const endpoint = (service: string) => `${https ? 'https' : 'http'}://${service}.${subdomain}:${port}`;
+    // No SDK retries: some tests assert on throttling and transient errors themselves
+    const config = { region: 'us-east-1', credentials, maxAttempts: 1 };
+    const clients = {
+        s3Client: new S3Client({ ...config, endpoint: endpoint('s3'), forcePathStyle: true }),
+        iamClient: new IAMClient({ ...config, endpoint: endpoint('iam') }),
+        stsClient: new STSClient({ ...config, endpoint: endpoint('sts') }),
+        backbeatRoutesClient: new BackbeatRoutesClient({ ...config, endpoint: endpoint('s3') }),
+        bucketQuotaClient: new BucketQuotaClient({ ...config, endpoint: endpoint('s3') }),
+    };
+    reportHttpStatus(clients.s3Client.middlewareStack);
+    reportHttpStatus(clients.iamClient.middlewareStack);
+    reportHttpStatus(clients.stsClient.middlewareStack);
+    reportHttpStatus(clients.backbeatRoutesClient.middlewareStack);
+    reportHttpStatus(clients.bucketQuotaClient.middlewareStack);
+    return clients;
 }

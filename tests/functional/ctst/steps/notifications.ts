@@ -59,7 +59,7 @@ async function copyObject(world: Zenko, sourceObject: string) {
                 : `${objName}${world.getSaved<string>('objectNameSufix')}`;
     }
     world.addToSaved('objectName', objName);
-    await world.s3.send(
+    await world.s3Client.send(
         new CopyObjectCommand({
             Bucket: world.getSaved<string>('bucketName'),
             Key: objName,
@@ -71,7 +71,7 @@ async function copyObject(world: Zenko, sourceObject: string) {
 async function deleteObject(world: Zenko, objName: string, putDeleteMarker = false) {
     const { data: put } = await putObject(world, objName);
     const deleteVersion = world.getSaved<string>('bucketVersioning') !== 'Non versioned' && !putDeleteMarker;
-    await world.s3.send(
+    await world.s3Client.send(
         new DeleteObjectCommand({
             Bucket: world.getSaved<string>('bucketName'),
             Key: objName,
@@ -82,7 +82,7 @@ async function deleteObject(world: Zenko, objName: string, putDeleteMarker = fal
 
 async function putTag(world: Zenko, objName: string) {
     await putObject(world, objName);
-    await world.s3.send(
+    await world.s3Client.send(
         new PutObjectTaggingCommand({
             Bucket: world.getSaved<string>('bucketName'),
             Key: objName,
@@ -93,7 +93,7 @@ async function putTag(world: Zenko, objName: string) {
 
 async function deleteTag(world: Zenko, objName: string) {
     await putTag(world, objName);
-    await world.s3.send(
+    await world.s3Client.send(
         new DeleteObjectTaggingCommand({
             Bucket: world.getSaved<string>('bucketName'),
             Key: objName,
@@ -103,7 +103,7 @@ async function deleteTag(world: Zenko, objName: string) {
 
 async function putAcl(world: Zenko, objName: string) {
     await putObject(world, objName);
-    await world.s3.send(
+    await world.s3Client.send(
         new PutObjectAclCommand({
             Bucket: world.getSaved<string>('bucketName'),
             Key: objName,
@@ -113,7 +113,7 @@ async function putAcl(world: Zenko, objName: string) {
 }
 
 async function getNotificationConfiguration(world: Zenko): Promise<NotificationConfiguration> {
-    return world.s3.send(
+    return world.s3Client.send(
         new GetBucketNotificationConfigurationCommand({
             Bucket: world.getSaved<string>('bucketName'),
         }),
@@ -121,7 +121,7 @@ async function getNotificationConfiguration(world: Zenko): Promise<NotificationC
 }
 
 async function putNotificationConfiguration(world: Zenko, configuration: NotificationConfiguration) {
-    await world.s3.send(
+    await world.s3Client.send(
         new PutBucketNotificationConfigurationCommand({
             Bucket: world.getSaved<string>('bucketName'),
             NotificationConfiguration: { QueueConfigurations: configuration.QueueConfigurations },

@@ -16,7 +16,7 @@ Given('an index html file', async function (this: Zenko) {
 });
 
 When('the user puts the bucket website configuration', async function (this: Zenko) {
-    await this.s3.send(
+    await this.s3Client.send(
         new PutBucketWebsiteCommand({
             Bucket: this.getSaved<string>('bucketName'),
             WebsiteConfiguration: {
@@ -50,7 +50,7 @@ When('the user creates an S3 Bucket policy granting public read access', async f
             },
         ],
     };
-    await this.s3.send(
+    await this.s3Client.send(
         new PutBucketPolicyCommand({
             Bucket: this.getSaved<string>('bucketName'),
             Policy: JSON.stringify(policy),
