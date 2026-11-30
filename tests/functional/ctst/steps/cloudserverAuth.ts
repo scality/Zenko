@@ -12,11 +12,10 @@ import { settle } from 'common/result';
 import { strict as assert } from 'assert';
 
 When('the user tries to perform DeleteObjects', async function (this: Zenko) {
-    this.useSavedIdentity();
     const objects = [...this.getCreatedObjects()].map(([key]) => ({ Key: key }));
     this.setResult(
         await settle(
-            this.s3.send(
+            this.clientsOf(this.entity).s3.send(
                 new DeleteObjectsCommand({
                     Bucket: this.getSaved<string>('bucketName'),
                     Delete: { Objects: objects },
@@ -27,13 +26,12 @@ When('the user tries to perform DeleteObjects', async function (this: Zenko) {
 });
 
 When('the user tries to perform CreateBucket', async function (this: Zenko) {
-    this.useSavedIdentity();
     const preName = this.getSaved<string>('accountName') || this.parameters.AccountName || constants.ACCOUNT_NAME;
     const usedBucketName = `${preName}${constants.BUCKET_NAME_TEST}${randomString()}`.toLocaleLowerCase();
     this.addToSaved('bucketName', usedBucketName);
     this.setResult(
         await settle(
-            this.s3.send(
+            this.clientsOf(this.entity).s3.send(
                 new CreateBucketCommand({
                     Bucket: usedBucketName,
                     ObjectLockEnabledForBucket: true,
@@ -44,12 +42,11 @@ When('the user tries to perform CreateBucket', async function (this: Zenko) {
 });
 
 When('the user tries to perform PutObjectRetention {string} bypass', async function (this: Zenko, withBypass: string) {
-    this.useSavedIdentity();
     const date = new Date();
     date.setFullYear(date.getFullYear() + 1);
     this.setResult(
         await settle(
-            this.s3.send(
+            this.clientsOf(this.entity).s3.send(
                 new PutObjectRetentionCommand({
                     Bucket: this.getSaved<string>('bucketName'),
                     Key: this.getSaved<string>('objectName'),

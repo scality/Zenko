@@ -71,7 +71,7 @@ Then(
         const object = Contents![0];
         assert.ok(object.Key, `Object in bucket ${bucketName} has no Key: ${JSON.stringify(object)}`);
 
-        const { versions } = await listAllObjectVersions(this, bucketName, object.Key);
+        const { versions } = await listAllObjectVersions(this.s3, bucketName, object.Key);
         assert.ok(versions.length, `No versions found in bucket ${bucketName} for object ${object.Key}`);
         assert.equal(
             versions.length,

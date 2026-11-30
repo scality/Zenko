@@ -24,7 +24,7 @@ Then(
         const deadline = Date.now() + seconds * 1000;
         let count: number;
         do {
-            const { versions, deleteMarkers } = await listAllObjectVersions(this, bucketName);
+            const { versions, deleteMarkers } = await listAllObjectVersions(this.s3, bucketName);
             count = versions.length + deleteMarkers.length;
             if (count === expectedCount) {
                 return;

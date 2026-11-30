@@ -19,7 +19,6 @@ import {
     runActionAgainstBucket,
 } from 'steps/utils/utils';
 import assert from 'assert';
-import { Identity } from 'cli-testing';
 import {
     CreateMultipartUploadCommand,
     PutBucketPolicyCommand,
@@ -93,8 +92,6 @@ Given(
         if (identityType === EntityType.ACCOUNT) {
             return;
         }
-        // This step needs full access.
-        Identity.resetIdentity();
         const authzConfiguration = getAuthorizationConfiguration(this);
         const action = this.getSaved<ActionPermissionsType>('currentAction');
         let effect: AuthorizationType;
@@ -145,8 +142,10 @@ Given(
                 Resource: resources,
             });
         }
+        // The account sets the policy up
+        const { iam } = this.clientsOf(this.defaultAccount);
         const policyArn = (
-            await this.iam.send(
+            await iam.send(
                 new CreatePolicyCommand({
                     PolicyDocument: JSON.stringify(basePolicy),
                     PolicyName: `policyforauthz-${randomString()}`,
@@ -163,27 +162,25 @@ Given(
             identityType === EntityType.ASSUME_ROLE_USER_CROSS_ACCOUNT ||
             identityType === EntityType.DATA_CONSUMER
         ) {
-            await this.iam.send(
+            await iam.send(
                 new AttachRolePolicyCommand({
                     PolicyArn: policyArn,
-                    RoleName: this.getSavedIdentity().identityName,
+                    RoleName: this.entity.name,
                 }),
             );
         }
         if (identityType === EntityType.IAM_USER) {
-            await this.iam.send(
+            await iam.send(
                 new AttachUserPolicyCommand({
                     PolicyArn: policyArn,
-                    UserName: this.getSavedIdentity().identityName,
+                    UserName: this.entity.name,
                 }),
             );
         }
-        this.useSavedIdentity();
     },
 );
 
 Given('a policy granting full access to the objects and read access to the bucket', async function (this: Zenko) {
-    Identity.resetIdentity();
     const authzConfiguration: AuthorizationConfiguration = {
         Identity:
             this.getSaved<AuthorizationConfiguration>('authzConfiguration')?.Identity || AuthorizationType.NO_RESOURCE,
@@ -218,13 +215,12 @@ Given('a policy granting full access to the objects and read access to the bucke
     basePolicy.Statement[1].Principal.AWS = [principal];
     basePolicy.Statement[1].Resource = [resources.object];
 
-    await this.s3.send(
+    await this.clientsOf(this.defaultAccount).s3.send(
         new PutBucketPolicyCommand({
             Bucket: this.getSaved<string>('bucketName'),
             Policy: JSON.stringify(basePolicy),
         }),
     );
-    this.useSavedIdentity();
 });
 
 Given(
@@ -257,8 +253,6 @@ Given(
         if (identityType === EntityType.ACCOUNT) {
             return;
         }
-        // This step needs full access.
-        Identity.resetIdentity();
         const authzConfiguration = getAuthorizationConfiguration(this);
         const action = this.getSaved<ActionPermissionsType>('currentAction');
         let effect: AuthorizationType;
@@ -326,13 +320,13 @@ Given(
         if (conditionForPolicy) {
             basePolicy.Statement[0].Condition = conditionForPolicy;
         }
-        await this.s3.send(
+        // The account puts the policy
+        await this.clientsOf(this.defaultAccount).s3.send(
             new PutBucketPolicyCommand({
                 Bucket: this.getSaved<string>('bucketName'),
                 Policy: JSON.stringify(basePolicy),
             }),
         );
-        this.useSavedIdentity();
     },
 );
 
@@ -341,9 +335,9 @@ Given('an environment setup for the API', async function (this: Zenko) {
     if (!action.needsSetup) {
         return;
     }
-    // Create an IAM policy with full S3 permission on any bucket
-    // and attach it to the current identity
-    Identity.resetIdentity();
+    // The account creates an IAM policy with full S3 permission on any bucket,
+    // and attaches it to the entity
+    const { iam } = this.clientsOf(this.defaultAccount);
     const basePolicy = {
         Version: '2012-10-17',
         Statement: [
@@ -355,7 +349,7 @@ Given('an environment setup for the API', async function (this: Zenko) {
         ],
     };
     const policyArn = (
-        await this.iam.send(
+        await iam.send(
             new CreatePolicyCommand({
                 PolicyDocument: JSON.stringify(basePolicy),
                 PolicyName: `policyforauthz-${randomString()}`,
@@ -373,30 +367,30 @@ Given('an environment setup for the API', async function (this: Zenko) {
         identityType === EntityType.ASSUME_ROLE_USER_CROSS_ACCOUNT ||
         identityType === EntityType.DATA_CONSUMER
     ) {
-        await this.iam.send(
+        await iam.send(
             new AttachRolePolicyCommand({
                 PolicyArn: policyArn,
-                RoleName: this.getSavedIdentity().identityName,
+                RoleName: this.entity.name,
             }),
         );
     } else if (identityType === EntityType.IAM_USER) {
         // accounts do not have any policy
-        await this.iam.send(
+        await iam.send(
             new AttachUserPolicyCommand({
                 PolicyArn: policyArn,
-                UserName: this.getSavedIdentity().identityName,
+                UserName: this.entity.name,
             }),
         );
     }
-    // Perform actions as the current user: some APIs require strict checks on the
+    // Perform actions as the entity: some APIs require strict checks on the
     // initiator, so we do that for all APIs to reduce code complexity.
-    this.useSavedIdentity();
+    const { s3 } = this.clientsOf(this.entity);
     switch (action.action) {
         case 'CompleteMultipartUpload':
         case 'AbortMultipartUpload':
         case 'UploadPart':
             const objectKey = `multipartUpload-${randomString()}`;
-            const { UploadId } = await this.s3.send(
+            const { UploadId } = await s3.send(
                 new CreateMultipartUploadCommand({
                     Bucket: this.getSaved<string>('bucketName'),
                     Key: objectKey,
@@ -412,7 +406,7 @@ Given('an environment setup for the API', async function (this: Zenko) {
             this.addToSaved('objectName', copyObjectKey);
             // create an object for the MPU as copyObject
             const objectKeyCopy = `multipartUpload-${randomString()}`;
-            const { UploadId: copyUploadId } = await this.s3.send(
+            const { UploadId: copyUploadId } = await s3.send(
                 new CreateMultipartUploadCommand({
                     Bucket: this.getSaved<string>('bucketName'),
                     Key: objectKeyCopy,
@@ -422,7 +416,7 @@ Given('an environment setup for the API', async function (this: Zenko) {
             this.addToSaved('copyObject', objectKeyCopy);
             break;
         case 'GetObjectLegalHold':
-            await this.s3.send(
+            await s3.send(
                 new PutObjectLegalHoldCommand({
                     Bucket: this.getSaved<string>('bucketName'),
                     Key: this.getSaved<string>('objectName'),
@@ -431,7 +425,7 @@ Given('an environment setup for the API', async function (this: Zenko) {
             );
             break;
         case 'GetObjectRetention':
-            await this.s3.send(
+            await s3.send(
                 new PutObjectRetentionCommand({
                     Bucket: this.getSaved<string>('bucketName'),
                     Key: this.getSaved<string>('objectName'),
@@ -451,26 +445,24 @@ Given('an environment setup for the API', async function (this: Zenko) {
         identityType === EntityType.ASSUME_ROLE_USER_CROSS_ACCOUNT ||
         identityType === EntityType.DATA_CONSUMER
     ) {
-        await this.iam.send(
+        await iam.send(
             new DetachRolePolicyCommand({
                 PolicyArn: policyArn,
-                RoleName: this.getSavedIdentity().identityName,
+                RoleName: this.entity.name,
             }),
         );
     } else if (identityType === EntityType.IAM_USER) {
         // accounts do not have any policy
-        await this.iam.send(
+        await iam.send(
             new DetachUserPolicyCommand({
                 PolicyArn: policyArn,
-                UserName: this.getSavedIdentity().identityName,
+                UserName: this.entity.name,
             }),
         );
     }
-    this.useSavedIdentity();
 });
 
 When('the user tries to perform the current S3 action on the bucket', async function (this: Zenko) {
-    this.useSavedIdentity();
     const action = {
         ...this.getSaved<ActionPermissionsType>('currentAction'),
     };

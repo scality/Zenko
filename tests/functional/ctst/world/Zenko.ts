@@ -1,4 +1,4 @@
-import { World, IWorldOptions, setWorldConstructor } from '@cucumber/cucumber';
+import { IWorldOptions, World, setWorldConstructor } from '@cucumber/cucumber';
 import { DLQMessage, dlqKey } from 'steps/utils/kafka';
 import axios, { AxiosRequestConfig, AxiosResponse, Method } from 'axios';
 import { S3Client } from '@aws-sdk/client-s3';
@@ -11,11 +11,11 @@ import {
     GetRoleCommand,
     IAMClient,
 } from '@aws-sdk/client-iam';
-import { AssumeRoleCommand, AssumeRoleWithWebIdentityCommand, STSClient } from '@aws-sdk/client-sts';
+import { AssumeRoleCommand, AssumeRoleWithWebIdentityCommand, Credentials, STSClient } from '@aws-sdk/client-sts';
 import { aws4Interceptor } from 'aws4-axios';
 import { runOnceAcrossWorkers } from 'common/WorkerCoordination';
 import Werelogs from 'werelogs';
-import { CacheHelper, Identity, IdentityEnum, Logger } from 'cli-testing';
+import { Logger } from 'cli-testing';
 
 import { sleep, randomString, isAccessKeys } from '../common/utils';
 import constants from '../common/constants';
@@ -34,13 +34,62 @@ interface ServiceUsersCredentials {
     secretKey: string;
 }
 
-// Zenko entities
-export interface SavedIdentity {
-    identityName: string;
-    identityType: IdentityEnum;
-    accountName: string;
+export enum Site {
+    PRIMARY = 'primary',
+    DR = 'dr',
 }
 
+// An account, signing with its own access keys
+export interface AccountIdentity {
+    kind: 'account';
+    name: string;
+    credentials: AwsCredentialIdentity;
+    site: Site;
+}
+
+// An IAM user of an account
+export interface UserIdentity {
+    kind: 'user';
+    name: string;
+    accountName: string;
+    credentials: AwsCredentialIdentity;
+    site: Site;
+}
+
+// A session of a role of an account
+export interface RoleIdentity {
+    kind: 'role';
+    // Name of the role
+    name: string;
+    accountName: string;
+    credentials: AwsCredentialIdentity;
+    // ARN of the session, for a Keycloak user's session
+    arn?: string;
+    site: Site;
+}
+
+// Who the requests are signed as
+export type Identity = AccountIdentity | UserIdentity | RoleIdentity;
+
+export function accountNameOf(identity: Identity): string {
+    return identity.kind === 'account' ? identity.name : identity.accountName;
+}
+
+function roleSession(name: string, accountName: string, site: Site, session: Credentials): RoleIdentity {
+    return {
+        kind: 'role',
+        name,
+        accountName,
+        site,
+        credentials: {
+            accessKeyId: session.AccessKeyId!,
+            secretAccessKey: session.SecretAccessKey!,
+            sessionToken: session.SessionToken,
+        },
+    };
+}
+
+// Zenko entities
 export enum EntityType {
     ACCOUNT = 'ACCOUNT',
     IAM_USER = 'IAM_USER',
@@ -128,9 +177,32 @@ export default class Zenko extends World<ZenkoWorldParameters> {
 
     private saved: Record<string, unknown> = {};
 
+    // Identity the requests of the scenario are signed with, set by the Before hook
+    private currentIdentity!: Identity;
+
+    // Account of the scenario, set by the Before hook
+    private _defaultAccount!: AccountIdentity;
+
+    public get defaultAccount(): AccountIdentity {
+        return this._defaultAccount;
+    }
+
+    public readonly entities: Identity[] = [];
+
     public zenkoDrCtl: ZenkoDrctl | null = null;
 
-    private static vaultAdmins: Record<string, VaultClient> = {};
+    // Set by init
+    private static vaultAdminPrimary: VaultClient;
+    private static vaultAdminDR: VaultClient | null = null;
+
+    // Identities the scenarios of the worker share. The IAM users and role sessions a
+    // scenario creates for itself stay on its World, as its entities.
+    private static accounts = new Map<string, AccountIdentity>();
+    private static serviceUsers = new Map<string, UserIdentity>();
+    // Role sessions of the Keycloak users, by <site>:<account>_<username>
+    private static webIdentitySessions = new Map<string, RoleIdentity>();
+
+    private static initialized = false;
 
     private static awsClients = new Map<string, AwsClients>();
 
@@ -155,17 +227,8 @@ export default class Zenko extends World<ZenkoWorldParameters> {
         return this._kubernetesClient;
     }
 
-    static sites: {
-        [key: string]: {
-            accountName: string;
-            adminIdentityName: string;
-        };
-    } = {};
-
     public logger: Werelogs.RequestLogger = new Werelogs.Logger('CTST').newRequestLogger();
 
-    static readonly PRIMARY_SITE_NAME = 'admin';
-    static readonly SECONDARY_SITE_NAME = 'dradmin';
     // Keyed by dlqKey(op, bucketName, objectKey). Array per key handles
     // Kafka at-least-once delivery and retries of the same object.
     static readonly dlqBuffer = new Map<string, DLQMessage[]>();
@@ -184,182 +247,109 @@ export default class Zenko extends World<ZenkoWorldParameters> {
     constructor(options: IWorldOptions<ZenkoWorldParameters>) {
         super(options);
         Logger.createLogger(this);
-        // store service users credentials from world parameters
-        if (this.parameters.ServiceUsersCredentials) {
-            const serviceUserCredentials = JSON.parse(this.parameters.ServiceUsersCredentials) as Record<
-                string,
-                ServiceUsersCredentials
-            >;
-            for (const serviceUserName in serviceUserCredentials) {
-                if (!Identity.hasIdentity(IdentityEnum.SERVICE_USER, serviceUserName, this.parameters.AccountName)) {
-                    Identity.addIdentity(
-                        IdentityEnum.SERVICE_USER,
-                        serviceUserName,
-                        {
-                            accessKeyId: serviceUserCredentials[serviceUserName].accessKey,
-                            secretAccessKey: serviceUserCredentials[serviceUserName].secretKey,
-                        },
-                        this.parameters.AccountName,
-                    );
-                }
-            }
-        }
-
-        // Workaround to be able to access global parameters in BeforeAll/AfterAll hooks
-        CacheHelper.cacheParameters({
-            ...this.parameters,
-        });
-
-        if (this.parameters.AccountName && !Identity.hasIdentity(IdentityEnum.ACCOUNT, this.parameters.AccountName)) {
-            Identity.addIdentity(IdentityEnum.ACCOUNT, this.parameters.AccountName, {
-                accessKeyId: this.parameters.AccountAccessKey,
-                secretAccessKey: this.parameters.AccountSecretKey,
-            });
-        }
-
-        if (this.parameters.AccountName) {
-            Identity.useIdentity(IdentityEnum.ACCOUNT, this.parameters.AccountName);
-            Identity.defaultAccountName = this.parameters.AccountName;
-        }
-
-        if (
-            this.parameters.AdminAccessKey &&
-            this.parameters.AdminSecretKey &&
-            !Identity.hasIdentity(IdentityEnum.ADMIN, Zenko.PRIMARY_SITE_NAME)
-        ) {
-            Identity.addIdentity(
-                IdentityEnum.ADMIN,
-                Zenko.PRIMARY_SITE_NAME,
-                {
-                    accessKeyId: this.parameters.AdminAccessKey,
-                    secretAccessKey: this.parameters.AdminSecretKey,
-                },
-                undefined,
-                undefined,
-                undefined,
-                this.parameters.subdomain,
-            );
-            Zenko.vaultAdmins[Zenko.PRIMARY_SITE_NAME] = this.createVaultAdmin(
-                this.parameters.subdomain,
-                this.parameters.AdminAccessKey,
-                this.parameters.AdminSecretKey,
-            );
-
-            Zenko.sites['source'] = {
-                accountName: Identity.defaultAccountName,
-                adminIdentityName: Zenko.PRIMARY_SITE_NAME,
-            };
-        }
-
-        if (this.needsSecondarySite()) {
-            if (!Identity.hasIdentity(IdentityEnum.ADMIN, Zenko.SECONDARY_SITE_NAME)) {
-                Identity.addIdentity(
-                    IdentityEnum.ADMIN,
-                    Zenko.SECONDARY_SITE_NAME,
-                    {
-                        accessKeyId: this.parameters.DRAdminAccessKey!,
-                        secretAccessKey: this.parameters.DRAdminSecretKey!,
-                    },
-                    undefined,
-                    undefined,
-                    undefined,
-                    this.parameters.DRSubdomain,
-                );
-                Zenko.vaultAdmins[Zenko.SECONDARY_SITE_NAME] = this.createVaultAdmin(
-                    this.parameters.DRSubdomain!,
-                    this.parameters.DRAdminAccessKey!,
-                    this.parameters.DRAdminSecretKey!,
-                );
-            }
-
-            Zenko.sites['sink'] = {
-                accountName: `dr${this.parameters.AccountName}`,
-                adminIdentityName: Zenko.SECONDARY_SITE_NAME,
-            };
-        }
-
-        this.logger.debug('Zenko sites', {
-            sites: Zenko.sites,
-        });
     }
 
-    private createVaultAdmin(subdomain: string, accessKeyId: string, secretAccessKey: string): VaultClient {
+    private static createVaultAdmin(
+        parameters: ZenkoWorldParameters,
+        subdomain: string,
+        accessKeyId: string,
+        secretAccessKey: string,
+    ): VaultClient {
         return new VaultClient({
             host: `iam.${subdomain}`,
-            port: Number(this.parameters.port),
-            https: this.parameters.ssl,
+            port: Number(parameters.port),
+            https: parameters.ssl,
             credentials: { accessKeyId, secretAccessKey },
         });
     }
 
-    // Admin of the site last selected with Identity.useIdentity(IdentityEnum.ADMIN, ...)
-    static currentVaultAdmin(): VaultClient {
-        const name = Identity.getCurrentAdminName();
-        const admin = Zenko.vaultAdmins[name];
-        if (!admin) {
-            throw new Error(`No Vault admin client for site admin "${name}"`);
+    // Vault admin client of a site, the primary one by default
+    static vaultAdmin(site = Site.PRIMARY): VaultClient {
+        if (site === Site.PRIMARY) {
+            return Zenko.vaultAdminPrimary;
         }
-        return admin;
+        if (!Zenko.vaultAdminDR) {
+            throw new Error('No Vault admin client for the DR site');
+        }
+        return Zenko.vaultAdminDR;
     }
 
-    private needsSecondarySite() {
-        return this.parameters.DRAdminAccessKey && this.parameters.DRAdminSecretKey && this.parameters.DRSubdomain;
+    // Makes the account available to the next steps and scenarios of the worker, by its name
+    static saveAccount(name: string, credentials: AwsCredentialIdentity, site: Site): AccountIdentity {
+        const account: AccountIdentity = { kind: 'account', name, credentials, site };
+        Zenko.accounts.set(name, account);
+        return account;
+    }
+
+    static findAccount(name: string): AccountIdentity | undefined {
+        return Zenko.accounts.get(name);
+    }
+
+    static getAccount(name: string): AccountIdentity {
+        const account = Zenko.accounts.get(name);
+        if (!account) {
+            throw new Error(`Unknown account "${name}"`);
+        }
+        return account;
+    }
+
+    static getServiceUser(name: string): UserIdentity {
+        const user = Zenko.serviceUsers.get(name);
+        if (!user) {
+            throw new Error(`Unknown service user "${name}"`);
+        }
+        return user;
     }
 
     /**
-     * This function will dynamically prepare credentials based on the type of
-     * entity provided to let the test run the AWS CLI command using this particular
-     * type of entity.
-     * @param {ScenarioCallerType} entityType - type of entity, can be 'account', 'storage manager',
-     * 'storage account owner', 'data consumer', 'data accessor' or 'iam user'
-     * @returns {undefined}
+     * Sets up an identity of the given type as the entity of the scenario, and signs
+     * the next requests as it
+     * @param {string} entityType - an EntityType
+     * @param {Site} site - site of a Keycloak user's session
+     * @returns {Identity} the identity set up
      */
-    async setupEntity(entityType: string): Promise<void> {
+    async setupEntity(entityType: string, site = Site.PRIMARY): Promise<Identity> {
         this.addToSaved('identityType', entityType);
 
         switch (entityType) {
             case EntityType.ACCOUNT:
-                await this.createAccount();
-                break;
+                return this.createAccount();
             case EntityType.IAM_USER:
-                await this.prepareIamUser();
-                break;
+                return this.prepareIamUser();
             case EntityType.STORAGE_MANAGER:
-                await this.prepareARWWI(
+                return this.prepareARWWI(
                     this.parameters.StorageManagerUsername || 'storage_manager',
                     'storage-manager-role',
                     this.parameters.KeycloakTestPassword,
+                    site,
                 );
-                break;
             case EntityType.STORAGE_ACCOUNT_OWNER:
-                await this.prepareARWWI(
+                return this.prepareARWWI(
                     this.parameters.StorageAccountOwnerUsername || 'storage_account_owner',
                     'storage-account-owner-role',
                     this.parameters.KeycloakTestPassword,
+                    site,
                 );
-                break;
             case EntityType.DATA_CONSUMER:
-                await this.prepareARWWI(
+                return this.prepareARWWI(
                     this.parameters.DataConsumerUsername || 'data_consumer',
                     'data-consumer-role',
                     this.parameters.KeycloakTestPassword,
+                    site,
                 );
-                break;
             case EntityType.DATA_ACCESSOR:
-                await this.prepareARWWI(
+                return this.prepareARWWI(
                     this.parameters.DataAccessorUsername || 'data_accessor',
                     'data-accessor-role',
                     this.parameters.KeycloakTestPassword,
+                    site,
                 );
-                break;
             case EntityType.ASSUME_ROLE_USER:
-                await this.prepareAssumeRole(false);
-                break;
+                return this.prepareAssumeRole(false);
             case EntityType.ASSUME_ROLE_USER_CROSS_ACCOUNT:
-                await this.prepareAssumeRole(true);
-                break;
+                return this.prepareAssumeRole(true);
             default:
-                break;
+                throw new Error(`Unknown entity type "${entityType}"`);
         }
     }
 
@@ -370,17 +360,25 @@ export default class Zenko extends World<ZenkoWorldParameters> {
      * @param {string} ARWWITargetRole - role to assume. The first role returned
      * by GetRolesForWebIdentity matching this name will be dynamically chosen
      * @param {string} ARWWIPassword - IDP password of the current STS session
-     * @returns {undefined}
+     * @param {Site} site - site to assume the role on, with its Vault and STS
+     * @returns {RoleIdentity} the role session
      */
-    async prepareARWWI(ARWWIName: string, ARWWITargetRole: string, ARWWIPassword: string) {
-        const accountName = this.getSaved<string>('accountName') || Identity.getCurrentAccountName();
-        const key = `${accountName}_${ARWWIName}`;
+    async prepareARWWI(
+        ARWWIName: string,
+        ARWWITargetRole: string,
+        ARWWIPassword: string,
+        site = Site.PRIMARY,
+    ): Promise<RoleIdentity> {
+        const accountName = this.getSaved<string>('accountName') || this.currentAccountName;
+        const sessionKey = `${site}:${accountName}_${ARWWIName}`;
         this.logger.debug('preparing ARWWI', {
             accountName,
-            key,
+            sessionKey,
         });
+        const admin = Zenko.vaultAdmin(site);
 
-        if (!Identity.hasIdentity(IdentityEnum.ASSUMED_ROLE, key, accountName)) {
+        let session = Zenko.webIdentitySessions.get(sessionKey);
+        if (!session) {
             const webIdentityToken = await this.getWebIdentityToken(
                 ARWWIName,
                 ARWWIPassword || '123',
@@ -394,7 +392,7 @@ export default class Zenko extends World<ZenkoWorldParameters> {
                 throw new Error('Error when trying to get a WebIdentity token.');
             }
             // Getting account ID
-            const account = await Zenko.currentVaultAdmin().getAccount(accountName);
+            const account = await admin.getAccount(accountName);
             this.logger.debug('Got account', account);
 
             // Getting roles with GetRolesForWebIdentity
@@ -403,10 +401,7 @@ export default class Zenko extends World<ZenkoWorldParameters> {
             let callNumber = 1;
             let nextMarker: string | undefined;
             do {
-                const GRFWIResponse = await Zenko.currentVaultAdmin().getRolesForWebIdentity(
-                    webIdentityToken,
-                    nextMarker,
-                );
+                const GRFWIResponse = await admin.getRolesForWebIdentity(webIdentityToken, nextMarker);
 
                 this.logger.debug('getting roles for web identity', {
                     data: GRFWIResponse.data,
@@ -441,8 +436,9 @@ export default class Zenko extends World<ZenkoWorldParameters> {
                 throw new Error('Error when trying to list roles for web identity.');
             }
 
-            // Assume the role and save the credentials
-            const ARWWI = await this.sts.send(
+            // Assume the role on the STS of the site, and save the credentials. The request
+            // isn't signed, so the credentials of its client don't matter.
+            const ARWWI = await this.awsClientsFor(this.credentials, site).sts.send(
                 new AssumeRoleWithWebIdentityCommand({
                     RoleArn: roleArn,
                     WebIdentityToken: webIdentityToken,
@@ -451,7 +447,6 @@ export default class Zenko extends World<ZenkoWorldParameters> {
                 }),
             );
             this.logger.debug('Assumed role with web identity', ARWWI);
-            this.addToSaved('identityArn', ARWWI.AssumedRoleUser?.Arn);
 
             const extractedCredentials = ARWWI.Credentials;
 
@@ -459,21 +454,25 @@ export default class Zenko extends World<ZenkoWorldParameters> {
                 throw new Error('Error when trying to assume role with web identity: no credential');
             }
 
-            Identity.addIdentity(
-                IdentityEnum.ASSUMED_ROLE,
-                key,
-                {
+            session = {
+                kind: 'role',
+                // The role name ends the role ARN, after its path
+                name: roleArn.substring(roleArn.lastIndexOf('/') + 1),
+                accountName,
+                credentials: {
                     accessKeyId: extractedCredentials.AccessKeyId!,
                     secretAccessKey: extractedCredentials.SecretAccessKey!,
                     sessionToken: extractedCredentials.SessionToken,
                 },
-                accountName,
-                true,
-            );
-        } else {
-            Identity.useIdentity(IdentityEnum.ASSUMED_ROLE, key, accountName);
+                arn: ARWWI.AssumedRoleUser?.Arn,
+                site,
+            };
+            Zenko.webIdentitySessions.set(sessionKey, session);
         }
-        this.saveIdentityInformation(key, IdentityEnum.ASSUMED_ROLE, accountName);
+        this.addToSaved('identityArn', session.arn);
+        this.useIdentity(session);
+        this.addEntity(session);
+        return session;
     }
 
     /**
@@ -524,52 +523,44 @@ export default class Zenko extends World<ZenkoWorldParameters> {
         }
     }
 
-    async createAccount(name?: string, force?: boolean, adminClientName?: string): Promise<string> {
-        Identity.resetIdentity();
+    async createAccount(name?: string, force?: boolean): Promise<AccountIdentity> {
         const accountName =
             name || this.getSaved<string>('accountName') || `${constants.ACCOUNT_NAME}${randomString()}`;
-        if (Identity.hasIdentity(IdentityEnum.ACCOUNT, accountName) && !force) {
-            Identity.useIdentity(IdentityEnum.ACCOUNT, accountName);
-            this.saveIdentityInformation(accountName, IdentityEnum.ACCOUNT, accountName);
-            return accountName;
+        const existing = Zenko.findAccount(accountName);
+        if (existing && !force) {
+            this.useIdentity(existing);
+            this.addEntity(existing);
+            return existing;
         }
 
-        if (adminClientName && Identity.hasIdentity(IdentityEnum.ADMIN, adminClientName)) {
-            Identity.useIdentity(IdentityEnum.ADMIN, adminClientName);
-        }
-
-        await Zenko.currentVaultAdmin().createAccount(accountName);
-        const credentials = await Zenko.currentVaultAdmin().generateAccountAccessKey(accountName);
-        Identity.addIdentity(IdentityEnum.ACCOUNT, accountName, credentials, undefined, true, true);
-
-        // Save the identity
-        this.saveIdentityInformation(accountName, IdentityEnum.ACCOUNT, accountName);
-        return accountName;
+        await Zenko.vaultAdmin().createAccount(accountName);
+        const credentials = await Zenko.vaultAdmin().generateAccountAccessKey(accountName);
+        const account = Zenko.saveAccount(accountName, credentials, Site.PRIMARY);
+        this.useDefaultAccount(account);
+        this.addEntity(account);
+        return account;
     }
 
     async deleteAccount(name: string) {
         if (!name) {
             throw new Error('No account name provided');
         }
-        await Zenko.currentVaultAdmin().deleteAccount(name);
+        await Zenko.vaultAdmin().deleteAccount(name);
     }
 
     /**
      * Creates an assumed role session with a duration of 12 hours.
      * @param {boolean} crossAccount - If true, the role will be assumed cross account.
-     * @returns {undefined}
+     * @returns {RoleIdentity} the role session
      */
-    async prepareAssumeRole(crossAccount = false) {
-        Identity.resetIdentity();
-
-        // Getting default account ID
-        const accountName = Identity.getCurrentAccountName();
+    async prepareAssumeRole(crossAccount = false): Promise<RoleIdentity> {
+        const account = this.defaultAccount;
 
         // Creating a role to assume
-        const roleName = `${accountName}${constants.ROLE_NAME_TEST}${randomString()}`;
+        const roleName = `${account.name}${constants.ROLE_NAME_TEST}${randomString()}`;
         this.addToSaved('roleName', roleName);
         const roleArnToAssume = (
-            await this.iam.send(
+            await this.clientsOf(account).iam.send(
                 new CreateRoleCommand({
                     RoleName: roleName,
                     AssumeRolePolicyDocument: constants.assumeRoleTrustPolicy,
@@ -580,58 +571,51 @@ export default class Zenko extends World<ZenkoWorldParameters> {
             throw new Error(`Error when trying to create role ${roleName}`);
         }
 
-        let accountToBeAssumedFrom = accountName;
-
+        // The user who assumes the role is in the account of the scenario, or in a second
+        // account for a cross-account AssumeRole
+        let userAccount = account;
         if (crossAccount) {
-            // Creating a second account if its Cross-Account AssumeRole
-            const account2 = await Zenko.currentVaultAdmin().createAccount(
-                `${constants.ACCOUNT_NAME}${randomString()}`,
-            );
-
-            // Creating credentials for the second account
-            const account2Credentials = await Zenko.currentVaultAdmin().generateAccountAccessKey(account2.account.name);
-
-            Identity.addIdentity(IdentityEnum.ACCOUNT, account2.account.name, account2Credentials, undefined, true);
+            const account2 = await Zenko.vaultAdmin().createAccount(`${constants.ACCOUNT_NAME}${randomString()}`);
+            const account2Credentials = await Zenko.vaultAdmin().generateAccountAccessKey(account2.account.name);
+            userAccount = Zenko.saveAccount(account2.account.name, account2Credentials, Site.PRIMARY);
             this.addToSaved('crossAccountName', account2.account.name);
-
-            accountToBeAssumedFrom = account2.account.name;
         }
+        const { iam } = this.clientsOf(userAccount);
 
-        // Creating a user in the account to be assumed from
-        const userName = `${accountToBeAssumedFrom}${constants.USER_NAME_TEST}${randomString()}`;
-        await this.iam.send(new CreateUserCommand({ UserName: userName }));
+        // Creating the user
+        const userName = `${userAccount.name}${constants.USER_NAME_TEST}${randomString()}`;
+        await iam.send(new CreateUserCommand({ UserName: userName }));
 
         // Creating a policy to allow it to AssumeRole, and attaching it to the user
         const assumeRolePolicyArn = (
-            await this.iam.send(
+            await iam.send(
                 new CreatePolicyCommand({
-                    PolicyName: `${accountToBeAssumedFrom}${constants.POLICY_NAME_TEST}${randomString()}`,
+                    PolicyName: `${userAccount.name}${constants.POLICY_NAME_TEST}${randomString()}`,
                     PolicyDocument: constants.assumeRolePolicy,
                 }),
             )
         ).Policy?.Arn;
-        await this.iam.send(new AttachUserPolicyCommand({ UserName: userName, PolicyArn: assumeRolePolicyArn }));
+        await iam.send(new AttachUserPolicyCommand({ UserName: userName, PolicyArn: assumeRolePolicyArn }));
 
         // Creating credentials for the user
-        const userCredentials = (await this.iam.send(new CreateAccessKeyCommand({ UserName: userName }))).AccessKey;
+        const userCredentials = (await iam.send(new CreateAccessKeyCommand({ UserName: userName }))).AccessKey;
         if (!userCredentials) {
             throw new Error('Error when trying to create access key for user');
         }
-        const extractedCredentials: AwsCredentialIdentity = {
-            accessKeyId: userCredentials.AccessKeyId!,
-            secretAccessKey: userCredentials.SecretAccessKey!,
+        const user: UserIdentity = {
+            kind: 'user',
+            name: userName,
+            accountName: userAccount.name,
+            credentials: {
+                accessKeyId: userCredentials.AccessKeyId!,
+                secretAccessKey: userCredentials.SecretAccessKey!,
+            },
+            site: userAccount.site,
         };
-        Identity.addIdentity(
-            IdentityEnum.IAM_USER,
-            userName,
-            extractedCredentials,
-            Identity.getCurrentAccountName(),
-            true,
-        );
 
-        // Assuming the role
+        // Assuming the role as the user
         const res = (
-            await this.sts.send(
+            await this.clientsOf(user).sts.send(
                 new AssumeRoleCommand({
                     RoleArn: roleArnToAssume,
                     RoleSessionName: `cucumber-assume-role-${randomString()}`,
@@ -644,21 +628,12 @@ export default class Zenko extends World<ZenkoWorldParameters> {
             throw new Error('Error when trying to assume role');
         }
 
-        Identity.addIdentity(
-            IdentityEnum.ASSUMED_ROLE,
-            roleName,
-            {
-                accessKeyId: res.AccessKeyId!,
-                secretAccessKey: res.SecretAccessKey!,
-                sessionToken: res.SessionToken,
-            },
-            Identity.getCurrentAccountName(),
-            true,
-        );
-
-        // Save the identity
+        // The role is in the account of the scenario, even when assumed from another one
+        const role = roleSession(roleName, account.name, user.site, res);
         this.addToSaved('identityArn', roleArnToAssume);
-        this.saveIdentityInformation(roleName, IdentityEnum.ASSUMED_ROLE, Identity.getCurrentAccountName());
+        this.useIdentity(role);
+        this.addEntity(role);
+        return role;
     }
 
     /**
@@ -666,29 +641,27 @@ export default class Zenko extends World<ZenkoWorldParameters> {
      * @Param {string} serviceUserName - The name of the service user to be used,
      * @Param {string} roleName - the role name to assume.
      * @Param {string} internal - if true, target role is attached to an internal account
-     * @returns {undefined}
+     * @returns {RoleIdentity} the role session
      */
-    async prepareServiceUser(serviceUserName: string, roleName: string, internal = false) {
-        Identity.resetIdentity();
-
+    async prepareServiceUser(serviceUserName: string, roleName: string, internal = false): Promise<RoleIdentity> {
         let roleArnToAssume: string | undefined;
         // Getting the role to assume
         if (internal) {
             const accountId = constants.INTERNAL_SERVICES_ACCOUNT_ID;
             roleArnToAssume = `arn:aws:iam::${accountId}:role/scality-internal/${roleName}`;
         } else {
-            roleArnToAssume = (await this.iam.send(new GetRoleCommand({ RoleName: roleName }))).Role?.Arn;
+            roleArnToAssume = (
+                await this.clientsOf(this.defaultAccount).iam.send(new GetRoleCommand({ RoleName: roleName }))
+            ).Role?.Arn;
             if (!roleArnToAssume) {
                 throw new Error(`Failed to extract role ARN for ${roleName}`);
             }
         }
 
-        // Assign the credentials of the service user to the IAM session.
-        Identity.useIdentity(IdentityEnum.SERVICE_USER, serviceUserName, Identity.defaultAccountName);
-
         // Assuming the role as the service user
+        const serviceUser = Zenko.getServiceUser(serviceUserName);
         const res = (
-            await this.sts.send(
+            await this.clientsOf(serviceUser).sts.send(
                 new AssumeRoleCommand({
                     RoleArn: roleArnToAssume,
                     RoleSessionName: `cucumber-service-user-${randomString()}`,
@@ -701,160 +674,189 @@ export default class Zenko extends World<ZenkoWorldParameters> {
             throw new Error(`Error when trying to assume role ${roleArnToAssume} as service user ${serviceUserName}`);
         }
 
-        Identity.addIdentity(
-            IdentityEnum.ASSUMED_ROLE,
-            roleName,
-            {
-                accessKeyId: res.AccessKeyId!,
-                secretAccessKey: res.SecretAccessKey!,
-                sessionToken: res.SessionToken,
-            },
-            Identity.getCurrentAccountName(),
-            true,
-        );
-
-        // Save the identity
-        this.saveIdentityInformation(roleName, IdentityEnum.ASSUMED_ROLE, Identity.getCurrentAccountName());
+        const role = roleSession(roleName, this.defaultAccount.name, serviceUser.site, res);
+        this.useIdentity(role);
+        this.addEntity(role);
+        return role;
     }
 
     /**
-     * Hook Zenko is a utility function to prepare a Zenko
+     * Sets up what the scenarios of a worker share, once per worker: the Vault admin and
+     * the account of each site, the account of the tests, and the service users
      * @param {Object.<string,*>} parameters - the client-provided parameters
      * @returns {undefined}
      */
     static async init(parameters: ZenkoWorldParameters, logger: Werelogs.RequestLogger) {
+        if (Zenko.initialized) {
+            return;
+        }
         logger.debug('Initializing Zenko', {
             parameters,
         });
-        // Create the default account for each site configured
-        // and generate access keys for it
-        for (const siteKey in Zenko.sites) {
-            const site = Zenko.sites[siteKey];
-            Identity.useIdentity(IdentityEnum.ADMIN, site.adminIdentityName);
-            const accountName = site.accountName;
-            assert(accountName, `Account name is not defined for site ${siteKey}`);
+
+        // The test account of each site with a Vault admin
+        const siteAccounts: [Site, string][] = [];
+        if (parameters.AdminAccessKey && parameters.AdminSecretKey) {
+            Zenko.vaultAdminPrimary = Zenko.createVaultAdmin(
+                parameters,
+                parameters.subdomain,
+                parameters.AdminAccessKey,
+                parameters.AdminSecretKey,
+            );
+            siteAccounts.push([Site.PRIMARY, parameters.AccountName]);
+        }
+        if (parameters.DRAdminAccessKey && parameters.DRAdminSecretKey && parameters.DRSubdomain) {
+            Zenko.vaultAdminDR = Zenko.createVaultAdmin(
+                parameters,
+                parameters.DRSubdomain,
+                parameters.DRAdminAccessKey,
+                parameters.DRAdminSecretKey,
+            );
+            siteAccounts.push([Site.DR, `dr${parameters.AccountName}`]);
+        }
+
+        if (parameters.ServiceUsersCredentials) {
+            const serviceUsers = JSON.parse(parameters.ServiceUsersCredentials) as Record<
+                string,
+                ServiceUsersCredentials
+            >;
+            for (const [name, { accessKey, secretKey }] of Object.entries(serviceUsers)) {
+                Zenko.serviceUsers.set(name, {
+                    kind: 'user',
+                    name,
+                    accountName: parameters.AccountName,
+                    credentials: { accessKeyId: accessKey, secretAccessKey: secretKey },
+                    site: Site.PRIMARY,
+                });
+            }
+        }
+
+        if (parameters.AccountName && parameters.AccountAccessKey) {
+            Zenko.saveAccount(
+                parameters.AccountName,
+                { accessKeyId: parameters.AccountAccessKey, secretAccessKey: parameters.AccountSecretKey },
+                Site.PRIMARY,
+            );
+        }
+
+        // Create the test account of each site, and generate access keys for it
+        for (const [site, accountName] of siteAccounts) {
+            const admin = Zenko.vaultAdmin(site);
+            assert(accountName, `Account name is not defined for site ${site}`);
             logger.debug('Initializing account for Zenko site', {
-                siteKey,
+                site,
                 accountName,
             });
 
-            if (!Identity.hasIdentity(IdentityEnum.ACCOUNT, accountName)) {
-                Identity.useIdentity(IdentityEnum.ADMIN, site.adminIdentityName);
+            if (!Zenko.findAccount(accountName)) {
                 await runOnceAcrossWorkers({ lockName: `account-init-${accountName}`, logger }, async () => {
-                    await Zenko.currentVaultAdmin().createAccount(accountName);
+                    await admin.createAccount(accountName);
                 });
                 // Waiting until the account exists, in case of parallel mode.
                 let remaining = constants.MAX_ACCOUNT_CHECK_RETRIES;
-                let account = await Zenko.currentVaultAdmin().getAccount(accountName);
+                let account = await admin.getAccount(accountName);
                 while (!account && remaining > 0) {
                     await sleep(500);
-                    account = await Zenko.currentVaultAdmin().getAccount(accountName);
+                    account = await admin.getAccount(accountName);
                     remaining--;
                 }
                 if (!account) {
-                    throw new Error(`Account ${accountName} not found in site ${siteKey}.`);
+                    throw new Error(`Account ${accountName} not found in site ${site}.`);
                 }
 
-                // Account was found, generate access keys if not provided
-                const accountAccessKeys = Identity.getCredentialsForIdentity(IdentityEnum.ACCOUNT, accountName) || {
-                    accessKeyId: '',
-                    secretAccessKey: '',
-                };
-
-                if (!accountAccessKeys.accessKeyId || !accountAccessKeys.secretAccessKey) {
-                    const accessKeys = await Zenko.currentVaultAdmin().generateAccountAccessKey(accountName);
-                    if (!isAccessKeys(accessKeys)) {
-                        throw new Error(`Failed to generate account access keys for site ${siteKey}`);
-                    }
-                    accountAccessKeys.accessKeyId = accessKeys.accessKeyId;
-                    accountAccessKeys.secretAccessKey = accessKeys.secretAccessKey;
+                // Account was found, generate access keys for it
+                const accessKeys = await admin.generateAccountAccessKey(accountName);
+                if (!isAccessKeys(accessKeys)) {
+                    throw new Error(`Failed to generate account access keys for site ${site}`);
                 }
-
-                logger.debug('Adding account identity', {
-                    accountName,
-                    accountAccessKeys,
-                });
-                Identity.addIdentity(IdentityEnum.ACCOUNT, accountName, accountAccessKeys, undefined, true, true);
+                logger.debug('Adding account identity', { accountName });
+                Zenko.saveAccount(accountName, accessKeys, site);
             }
         }
 
-        const accountName = this.sites['source']?.accountName || parameters.AccountName;
-        const accountAccessKeys = Identity.getCredentialsForIdentity(
-            IdentityEnum.ACCOUNT,
-            this.sites['source']?.accountName || parameters.AccountName,
-        ) || {
-            accessKeyId: '',
-            secretAccessKey: '',
-        };
-
-        if (!accountAccessKeys.accessKeyId || !accountAccessKeys.secretAccessKey) {
-            const accessKeys = await Zenko.currentVaultAdmin().generateAccountAccessKey(accountName);
+        const accountName = parameters.AccountName;
+        if (!Zenko.findAccount(accountName)) {
+            const accessKeys = await Zenko.vaultAdmin().generateAccountAccessKey(accountName);
             if (!isAccessKeys(accessKeys)) {
                 throw new Error(`Failed to generate account access keys for account ${accountName}`);
             }
-            accountAccessKeys.accessKeyId = accessKeys.accessKeyId;
-            accountAccessKeys.secretAccessKey = accessKeys.secretAccessKey;
-            Identity.addIdentity(IdentityEnum.ACCOUNT, accountName, accountAccessKeys, undefined, true, true);
+            Zenko.saveAccount(accountName, accessKeys, Site.PRIMARY);
         }
 
-        // Fallback to the primary site's account at the end of the init by default
-        Identity.useIdentity(IdentityEnum.ACCOUNT, accountName);
+        Zenko.initialized = true;
     }
 
     /**
      * Creates an IAM user with policy and access keys to be used in the tests.
      * The IAM user is cached for future tests to reduce the overall test suite
      * duration.
-     * @returns {undefined}
+     * @returns {UserIdentity} the IAM user
      */
-    async prepareIamUser() {
+    async prepareIamUser(): Promise<UserIdentity> {
         const userName = `iamusertest${randomString()}`;
-        Identity.resetIdentity();
         this.addToSaved('userName', userName);
-        const user = (await this.iam.send(new CreateUserCommand({ UserName: userName }))).User;
-        const credentials = (await this.iam.send(new CreateAccessKeyCommand({ UserName: userName }))).AccessKey;
+        const { iam } = this.clientsOf(this.defaultAccount);
+        const user = (await iam.send(new CreateUserCommand({ UserName: userName }))).User;
+        const credentials = (await iam.send(new CreateAccessKeyCommand({ UserName: userName }))).AccessKey;
 
         if (!credentials) {
             throw new Error('Error when trying to create access key for user');
         }
 
-        Identity.addIdentity(
-            IdentityEnum.IAM_USER,
-            userName,
-            {
+        const iamUser: UserIdentity = {
+            kind: 'user',
+            name: userName,
+            accountName: this.defaultAccount.name,
+            credentials: {
                 accessKeyId: credentials.AccessKeyId!,
                 secretAccessKey: credentials.SecretAccessKey!,
             },
-            Identity.getCurrentAccountName(),
-            true,
-        );
-
+            site: this.defaultAccount.site,
+        };
         this.addToSaved('identityArn', user?.Arn);
-        this.saveIdentityInformation(userName, IdentityEnum.IAM_USER, Identity.getCurrentAccountName());
+        this.useIdentity(iamUser);
+        this.addEntity(iamUser);
+        return iamUser;
     }
 
-    saveIdentityInformation(name: string, identity: IdentityEnum, accountName: string) {
-        const identities = this.getSavedIdentities();
-        identities.push({ identityName: name, identityType: identity, accountName });
-        this.addToSaved('savedIdentities', identities);
+    // Signs the next requests of the scenario as this identity
+    useIdentity(identity: Identity) {
+        this.logger.debug('Using identity', {
+            kind: identity.kind,
+            name: identity.name,
+            accountName: accountNameOf(identity),
+        });
+        this.currentIdentity = identity;
     }
 
-    getSavedIdentities(): SavedIdentity[] {
-        return this.getSaved<SavedIdentity[]>('savedIdentities') || [];
+    // Uses the account, and makes it the account of the scenario
+    useDefaultAccount(account: AccountIdentity) {
+        this._defaultAccount = account;
+        this.useIdentity(account);
     }
 
-    getSavedIdentity(index = -1): SavedIdentity {
-        const identities = this.getSavedIdentities();
-        const i = index < 0 ? identities.length + index : index;
-        return identities[i];
+    // The current account, or the default one when the current identity is not an account
+    get currentAccountName(): string {
+        return this.currentIdentity.kind === 'account' ? this.currentIdentity.name : this.defaultAccount.name;
     }
 
-    useSavedIdentity() {
-        const last = this.getSavedIdentity();
-        if (!last) {
-            return;
+    // Credentials of the current identity
+    get credentials(): AwsCredentialIdentity {
+        return this.currentIdentity.credentials;
+    }
+
+    // Makes the identity the entity of the scenario, the one its steps act as
+    addEntity(identity: Identity) {
+        this.entities.push(identity);
+    }
+
+    // The last identity the scenario set up
+    get entity(): Identity {
+        const entity = this.entities.at(-1);
+        if (!entity) {
+            throw new Error('No entity was set up in this scenario');
         }
-        Identity.useIdentity(last.identityType, last.identityName, last.accountName);
+        return entity;
     }
 
     /**
@@ -986,28 +988,41 @@ export default class Zenko extends World<ZenkoWorldParameters> {
         }
     }
 
-    // Clients of the current identity, on the endpoint of the scenario's HTTPS switch
-    private currentAwsClients(allowMissingCredentials = false): AwsClients {
-        const identity = Identity.getCurrentCredentials(allowMissingCredentials);
-        const credentials = identity?.accessKeyId
-            ? {
-                  accessKeyId: identity.accessKeyId,
-                  secretAccessKey: identity.secretAccessKey,
-                  sessionToken: identity.sessionToken,
-              }
-            : undefined;
+    // Clients of the current identity
+    private currentAwsClients(): AwsClients {
+        return this.clientsOf(this.currentIdentity);
+    }
+
+    // Clients of the identity, on its site. Unlike useIdentity, this leaves the identity
+    // of the next steps as it is.
+    clientsOf(identity: Identity): AwsClients {
+        return this.awsClientsFor(identity.credentials, identity.site);
+    }
+
+    // Clients of the given credentials on a site, the primary one by default, with the
+    // protocol and port of the scenario's HTTPS switch
+    awsClientsFor(credentials: AwsCredentialIdentity, site = Site.PRIMARY): AwsClients {
         const endpoint = {
-            subdomain: Identity.getCurrentSubDomain() || this.parameters.subdomain,
+            subdomain: this.subdomainOf(site),
             https: this.https,
             port: this.port,
         };
-        const key = JSON.stringify([credentials?.accessKeyId, credentials?.sessionToken, endpoint]);
+        const key = JSON.stringify([credentials.accessKeyId, credentials.sessionToken, endpoint]);
         let clients = Zenko.awsClients.get(key);
         if (!clients) {
             clients = new AwsClients(credentials, endpoint);
             Zenko.awsClients.set(key, clients);
         }
         return clients;
+    }
+
+    // Subdomain of the endpoints of a site, the primary one by default
+    subdomainOf(site = Site.PRIMARY): string {
+        if (site === Site.PRIMARY) {
+            return this.parameters.subdomain;
+        }
+        assert(this.parameters.DRSubdomain, 'The DR site needs the DRSubdomain world parameter');
+        return this.parameters.DRSubdomain;
     }
 
     get s3(): S3Client {
@@ -1018,9 +1033,8 @@ export default class Zenko extends World<ZenkoWorldParameters> {
         return this.currentAwsClients().iam;
     }
 
-    // AssumeRoleWithWebIdentity is unsigned, so STS may be used without credentials
     get sts(): STSClient {
-        return this.currentAwsClients(true).sts;
+        return this.currentAwsClients().sts;
     }
 
     get backbeatRoutes(): BackbeatRoutesClient {
@@ -1031,15 +1045,32 @@ export default class Zenko extends World<ZenkoWorldParameters> {
         return this.currentAwsClients().bucketQuota;
     }
 
-    // Vault client of the current identity
-    get vault(): VaultClient {
-        const { accessKeyId, secretAccessKey, sessionToken } = Identity.getCurrentCredentials();
+    // Vault client of the identity, on its site
+    vaultOf(identity: Identity): VaultClient {
         return new VaultClient({
-            host: `iam.${Identity.getCurrentSubDomain() || this.parameters.subdomain}`,
+            host: `iam.${this.subdomainOf(identity.site)}`,
             port: Number(this.port),
             https: this.https,
-            credentials: { accessKeyId, secretAccessKey, sessionToken },
+            credentials: identity.credentials,
         });
+    }
+
+    // Vault auth API client of the identity
+    vaultAuthOf(identity: Identity): VaultClient {
+        if (!this.parameters.VaultAuthHost) {
+            throw new Error(
+                'Vault auth endpoint is not set. Make sure the `VaultAuthHost` world parameter is defined.',
+            );
+        }
+        return new VaultClient(
+            {
+                host: this.parameters.VaultAuthHost,
+                port: this.https ? 443 : 80,
+                https: this.https,
+                credentials: identity.credentials,
+            },
+            { iamOnAdminRoutes: true },
+        );
     }
 
     /**

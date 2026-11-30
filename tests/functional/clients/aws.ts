@@ -40,7 +40,7 @@ export class AwsClients {
     readonly backbeatRoutes: BackbeatRoutesClient;
     readonly bucketQuota: BucketQuotaClient;
 
-    constructor(credentials: AwsCredentialIdentity | undefined, { subdomain, https, port }: AwsEndpoint) {
+    constructor(credentials: AwsCredentialIdentity, { subdomain, https, port }: AwsEndpoint) {
         const endpoint = (service: string) => `${https ? 'https' : 'http'}://${service}.${subdomain}:${port}`;
         // No SDK retries: some tests assert on throttling and transient errors themselves
         const config = { region: 'us-east-1', credentials, maxAttempts: 1 };
