@@ -1,9 +1,7 @@
 import { When, Then } from '@cucumber/cucumber';
 import { strict as assert } from 'assert';
-import Zenko from '../../world/Zenko';
+import Zenko, { accountNameOf } from '../../world/Zenko';
 import { failedWith, settle } from 'common/result';
-import { Identity } from 'cli-testing';
-import { VaultClient } from 'clients/vault';
 import { runActionAgainstBucket } from 'steps/utils/utils';
 
 When('the user tries to perform {string} on the bucket', async function (this: Zenko, action: string) {
@@ -11,41 +9,10 @@ When('the user tries to perform {string} on the bucket', async function (this: Z
 });
 
 When('the user tries to perform vault auth {string}', async function (this: Zenko, action: string) {
-    const lastIdentity = this.getSavedIdentity();
-    const userCredentials = Identity.getCredentialsForIdentity(
-        lastIdentity.identityType,
-        lastIdentity.identityName,
-        lastIdentity.accountName,
-    );
-
-    if (!userCredentials) {
-        throw new Error(
-            'User credentials not set. Make sure the `IAMSession` and `AssumedSession` world parameter are defined.',
-        );
-    }
-
-    if (!this.parameters.VaultAuthHost) {
-        throw new Error('Vault auth endpoint is not set. Make sure the `VaultAuthHost` world parameter is defined.');
-    }
-
-    const { https } = this;
-    const vaultAuthClient = new VaultClient(
-        {
-            host: this.parameters.VaultAuthHost,
-            port: https ? 443 : 80,
-            https,
-            credentials: userCredentials,
-        },
-        { iamOnAdminRoutes: true },
-    );
-
+    const { entity } = this;
     switch (action) {
         case 'GetAccountInfo':
-            this.setResult(
-                await settle(
-                    vaultAuthClient.getAccountsByName([lastIdentity.accountName || this.parameters.AccountName]),
-                ),
-            );
+            this.setResult(await settle(this.vaultAuthOf(entity).getAccountsByName([accountNameOf(entity)])));
             break;
         default:
             throw new Error(`Action ${action} is not supported`);

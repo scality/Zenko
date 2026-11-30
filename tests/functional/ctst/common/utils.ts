@@ -3,7 +3,6 @@ import { exec } from 'child_process';
 import http from 'http';
 import { createHash, randomBytes } from 'crypto';
 import { setTimeout as sleep } from 'timers/promises';
-import { Identity, IdentityEnum } from 'cli-testing';
 import {
     AttachedPolicy,
     DeleteGroupCommand,
@@ -21,7 +20,7 @@ import {
     paginateListRoles,
     paginateListUsers,
 } from '@aws-sdk/client-iam';
-import Zenko from 'world/Zenko';
+import Zenko, { Site } from 'world/Zenko';
 import { AwsCredentialIdentity } from '@aws-sdk/types';
 import fs from 'fs';
 import { runOnceAcrossWorkers } from 'common/WorkerCoordination';
@@ -181,8 +180,7 @@ export async function cleanupAccount(world: Zenko, accountName: string) {
     }
 
     try {
-        Identity.useIdentity(IdentityEnum.ACCOUNT, accountName);
-        const iam = world.iam;
+        const { iam } = world.clientsOf(Zenko.getAccount(accountName));
         const paginator = { client: iam };
 
         const [allUsers, allGroups, allRoles] = await Promise.all([
@@ -302,7 +300,7 @@ export async function prepareMetricsScenarios(
             for (let i = 0; i < objectCount; i++) {
                 await putObject(world, undefined, undefined, objectSize);
             }
-            output[scenarioId] = Identity.getCurrentCredentials()!;
+            output[scenarioId] = world.credentials;
         }
 
         await createJobAndWaitForCompletion(world, jobName, jobNamespace);
@@ -320,6 +318,6 @@ export async function prepareMetricsScenarios(
     world.addToSaved('metricsEnvironmentSetup', true);
 
     if (configuration[key]) {
-        Identity.addIdentity(IdentityEnum.ACCOUNT, key, configuration[key], undefined, true, true);
+        world.useDefaultAccount(Zenko.saveAccount(key, configuration[key], Site.PRIMARY));
     }
 }

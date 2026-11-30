@@ -24,7 +24,6 @@ import {
     LifecycleRule,
     ObjectLockRetentionMode,
 } from '@aws-sdk/client-s3';
-import { Identity } from 'cli-testing';
 import { sleep, randomString } from 'common/utils';
 import Zenko from 'world/Zenko';
 import { ApiResult, settle } from 'common/result';
@@ -162,25 +161,20 @@ function actionInput(world: Zenko, action: string): Record<string, unknown> {
 
 type S3Command = Parameters<s3.S3Client['send']>[0];
 
+// Runs the action as the entity of the scenario
 async function runActionAgainstBucket(world: Zenko, action: string) {
-    world.useSavedIdentity();
-    const userCredentials = Identity.getCurrentCredentials();
-    if (!userCredentials) {
-        throw new Error(
-            'User credentials not set. Make sure the `IAMSession` and `AssumedSession` world parameter are defined.',
-        );
-    }
+    const { entity } = world;
     switch (action) {
         case 'MetadataSearch': {
             world.setResult(
-                await world.metadataSearchResponseCode(userCredentials, world.getSaved<string>('bucketName')),
+                await world.metadataSearchResponseCode(entity.credentials, world.getSaved<string>('bucketName')),
             );
             break;
         }
         case 'PutObjectVersion': {
             world.setResult(
                 await world.putObjectVersionResponseCode(
-                    userCredentials,
+                    entity.credentials,
                     world.getSaved<string>('bucketName'),
                     world.getSaved<string>('objectName'),
                 ),
@@ -194,7 +188,7 @@ async function runActionAgainstBucket(world: Zenko, action: string) {
             if (!ActionCommand) {
                 throw new Error(`Action ${action} is not supported yet`);
             }
-            const result = await settle(world.s3.send(new ActionCommand(actionInput(world, action))));
+            const result = await settle(world.clientsOf(entity).s3.send(new ActionCommand(actionInput(world, action))));
             // Release the connection of the object bodies, which are not read
             (result.data as { Body?: { destroy?: () => void } } | undefined)?.Body?.destroy?.();
             world.setResult(result);
@@ -356,12 +350,12 @@ async function putObject(world: Zenko, objectName?: string, content?: string, ob
 /**
  * Lists every version and delete marker of a bucket, over as many pages as needed
  */
-async function listAllObjectVersions(world: Zenko, bucket: string, prefix?: string) {
+async function listAllObjectVersions(client: s3.S3Client, bucket: string, prefix?: string) {
     const versions: ObjectVersion[] = [];
     const deleteMarkers: DeleteMarkerEntry[] = [];
     let page: ListObjectVersionsCommandOutput | undefined;
     do {
-        page = await world.s3.send(
+        page = await client.send(
             new ListObjectVersionsCommand({
                 Bucket: bucket,
                 Prefix: prefix,

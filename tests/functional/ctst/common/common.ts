@@ -11,7 +11,6 @@ import {
     PutObjectTaggingCommand,
 } from '@aws-sdk/client-s3';
 import { Given, setDefaultTimeout, Then, When } from '@cucumber/cucumber';
-import { Identity, IdentityEnum } from 'cli-testing';
 import Zenko from 'world/Zenko';
 import { parseGoDuration, sleep, randomString } from './utils';
 import { failedWith, settle } from './result';
@@ -50,7 +49,9 @@ export async function cleanS3Bucket(world: Zenko, bucketName: string): Promise<v
         // Do not try to clean a bucket with compliance retention
         return;
     }
-    Identity.useIdentity(IdentityEnum.ACCOUNT, world.getSaved<string>('accountName') || world.parameters.AccountName);
+    const { s3 } = world.clientsOf(
+        Zenko.getAccount(world.getSaved<string>('accountName') || world.parameters.AccountName),
+    );
     // Best effort: objects under retention cannot be deleted, so neither can their bucket
     const bestEffort = async (what: string, request: Promise<unknown>) => {
         const { error } = await settle(request);
@@ -60,28 +61,26 @@ export async function cleanS3Bucket(world: Zenko, bucketName: string): Promise<v
     };
     const createdObjects = world.getCreatedObjects();
     if (createdObjects !== undefined) {
-        const { versions, deleteMarkers } = await listAllObjectVersions(world, bucketName);
+        const { versions, deleteMarkers } = await listAllObjectVersions(s3, bucketName);
         await Promise.all(
             [...versions, ...deleteMarkers].map(obj =>
                 bestEffort(
                     'delete an object',
-                    world.s3.send(
-                        new DeleteObjectCommand({ Bucket: bucketName, Key: obj.Key, VersionId: obj.VersionId }),
-                    ),
+                    s3.send(new DeleteObjectCommand({ Bucket: bucketName, Key: obj.Key, VersionId: obj.VersionId })),
                 ),
             ),
         );
     }
     await bestEffort(
         'delete the replication',
-        world.s3.send(
+        s3.send(
             new DeleteBucketReplicationCommand({
                 Bucket: bucketName,
             }),
         ),
     );
-    await bestEffort('delete the lifecycle', world.s3.send(new DeleteBucketLifecycleCommand({ Bucket: bucketName })));
-    await bestEffort('delete the bucket', world.s3.send(new DeleteBucketCommand({ Bucket: bucketName })));
+    await bestEffort('delete the lifecycle', s3.send(new DeleteBucketLifecycleCommand({ Bucket: bucketName })));
+    await bestEffort('delete the bucket', s3.send(new DeleteBucketCommand({ Bucket: bucketName })));
 }
 
 async function addMultipleObjects(
@@ -234,9 +233,9 @@ Given(
     '{int} objects {string} of size {int} bytes on {string} site',
     async function (this: Zenko, numberObjects: number, objectName: string, sizeBytes: number, site: string) {
         if (site === 'DR') {
-            Identity.useIdentity(IdentityEnum.ACCOUNT, `${Zenko.sites['source'].accountName}-replicated`);
+            this.useIdentity(Zenko.getAccount(`${this.parameters.AccountName}-replicated`));
         } else {
-            Identity.useIdentity(IdentityEnum.ACCOUNT, Zenko.sites['source'].accountName);
+            this.useIdentity(Zenko.getAccount(this.parameters.AccountName));
         }
         const result = await addMultipleObjects.call(this, numberObjects, objectName, sizeBytes);
         assert.ifError(result?.error);
@@ -459,7 +458,6 @@ Given('an object {string} that {string}', async function (this: Zenko, objectNam
 When(
     'the user tries to perform the current S3 action on the bucket {int} times with a {int} ms delay',
     async function (this: Zenko, numberOfRuns: number, delay: number) {
-        this.useSavedIdentity();
         const action = {
             ...this.getSaved<ActionPermissionsType>('currentAction'),
         };
@@ -518,7 +516,6 @@ Then('the http response code is {int}', function (this: Zenko, expectedStatus: n
 });
 
 Then('the operation finished without error', function (this: Zenko) {
-    this.useSavedIdentity();
     assert.ifError(this.getResult().error);
 });
 

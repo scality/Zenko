@@ -15,9 +15,8 @@ import {
 } from '@aws-sdk/client-s3';
 import { GetMetadataCommand, PutMetadataCommand } from '@scality/cloudserverclient';
 import type { Backend, ObjectMDData, ReplicationInfo } from 'arsenal/build/lib/models/ObjectMD';
-import { IdentityEnum, Identity } from 'cli-testing';
 import assert from 'assert';
-import Zenko from '../world/Zenko';
+import Zenko, { Site } from '../world/Zenko';
 import { getLocationConfigSecretName, getLocationConfigs, getZenkoVersion } from 'steps/utils/kubernetes';
 import { getObject, headObject, putBucketReplicationRaw } from 'steps/utils/utils';
 import { assertBudgetFitsStepTimeout, randomString } from 'common/utils';
@@ -136,9 +135,9 @@ async function pollReplicationOutcome(
 
 /**
  * For CRR cascade destinations the destination bucket lives on the cascade
- * account and the S3 endpoint is the source Zenko itself. Build a
- * destination-account-aware S3 client + look up the cascade-created bucket
- * name from world state.
+ * account and the S3 endpoint is the source Zenko itself. Use an S3 client of
+ * the destination account + look up the cascade-created bucket name from
+ * world state.
  */
 function getCRRReplicaContext(
     world: Zenko,
@@ -152,18 +151,11 @@ function getCRRReplicaContext(
     const info = cascadeInfo[location];
     return {
         destinationBucket: cascadeBuckets[location],
-        awsS3Client: new S3Client({
-            region: 'us-east-1',
-            endpoint: 'http://s3.zenko.local',
-            credentials: {
-                accessKeyId: info.AccessKeyId,
-                secretAccessKey: info.SecretAccessKey,
-                sessionToken: info.SessionToken,
-            },
-            tls: false,
-            maxAttempts: 1,
-            forcePathStyle: true,
-        }),
+        awsS3Client: world.awsClientsFor({
+            accessKeyId: info.AccessKeyId,
+            secretAccessKey: info.SecretAccessKey,
+            sessionToken: info.SessionToken,
+        }).s3,
     };
 }
 
@@ -276,13 +268,12 @@ When(
         const siteName = site ?? this.getSaved<string[]>('replicationLocations')?.[0];
         const zenkoVersion = await getZenkoVersion(this);
         const s3utilsVersion = zenkoVersion.spec.versions.s3utils;
-        const credentials = Identity.getCredentialsForIdentity(IdentityEnum.ACCOUNT, accountName);
-        assert(credentials?.accessKeyId, `no credentials for account '${accountName}'`);
+        const { credentials } = Zenko.getAccount(accountName);
         assert(
             !credentials.sessionToken,
             `crrExistingObjects.js needs access keys, '${accountName}' has session credentials`,
         );
-        const subDomain = credentials.subDomain || this.parameters.subdomain || constants.DEFAULT_SUBDOMAIN;
+        const subDomain = this.parameters.subdomain || constants.DEFAULT_SUBDOMAIN;
 
         const env = [
             { name: 'ACCESS_KEY', value: credentials.accessKeyId },
@@ -546,11 +537,15 @@ Given('CRR replication accounts are registered', function (this: Zenko) {
         const raw = process.env[varName];
         assert.ok(raw, `${varName} must be set`);
         const info = JSON.parse(raw) as CRRAccountInfo;
-        Identity.addIdentity(IdentityEnum.ACCOUNT, loc!, {
-            accessKeyId: info.AccessKeyId,
-            secretAccessKey: info.SecretAccessKey,
-            sessionToken: info.SessionToken,
-        });
+        Zenko.saveAccount(
+            loc!,
+            {
+                accessKeyId: info.AccessKeyId,
+                secretAccessKey: info.SecretAccessKey,
+                sessionToken: info.SessionToken,
+            },
+            Site.PRIMARY,
+        );
         infoByLocation[loc!] = info;
     }
 

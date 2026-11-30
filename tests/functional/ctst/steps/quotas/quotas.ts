@@ -29,17 +29,16 @@ export async function teardownQuotaScenarios(world: Zenko) {
     // Remove any quota at the end of the scenario, in case
     // the account gets reused, placed after the global After
     // hook to make sure it is executed first.
-    await world.createAccount();
-    await world.setupEntity(EntityType.STORAGE_MANAGER);
+    const storageManager = await world.setupEntity(EntityType.STORAGE_MANAGER);
     const resultBucket = await settle(
-        world.bucketQuota.send(
+        world.clientsOf(storageManager).bucketQuota.send(
             new DeleteBucketQuotaCommand({
                 Bucket: world.getSaved<string>('bucketName'),
             }),
         ),
     );
     world.logger?.debug('DeleteBucketQuota result', { resultBucket });
-    const resultAccount = await settle(world.vault.deleteAccountQuota());
+    const resultAccount = await settle(world.vaultOf(storageManager).deleteAccountQuota());
     world.logger?.debug('DeleteAccountQuota result', { resultAccount });
     if (resultBucket.error || resultAccount.error) {
         throw new Error('Unable to delete quotas');
@@ -52,11 +51,11 @@ Given('a bucket quota set to {int} B', async function (this: Zenko, quota: numbe
     }
     const bucket = this.getSaved<string>('bucketName');
     // This API is only valid for storage managers
-    this.useSavedIdentity();
-    await this.bucketQuota.send(new UpdateBucketQuotaCommand({ Bucket: bucket, Quota: quota }));
+    const { bucketQuota } = this.clientsOf(this.entity);
+    await bucketQuota.send(new UpdateBucketQuotaCommand({ Bucket: bucket, Quota: quota }));
 
     // Ensure the quota is set
-    const { Quota } = await this.bucketQuota.send(new GetBucketQuotaCommand({ Bucket: bucket }));
+    const { Quota } = await bucketQuota.send(new GetBucketQuotaCommand({ Bucket: bucket }));
     assert.strictEqual(Quota, quota);
 });
 
@@ -65,8 +64,7 @@ Given('an account quota set to {int} B', async function (this: Zenko, quota: num
         return;
     }
     // This API is only valid for storage managers
-    this.useSavedIdentity();
-    const result = await this.vault.updateAccountQuota(quota);
+    const result = await this.vaultOf(this.entity).updateAccountQuota(quota);
     this.logger.debug('UpdateAccountQuota result', { result });
 
     // Ensure the quota is set
