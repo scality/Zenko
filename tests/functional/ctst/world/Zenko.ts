@@ -524,6 +524,7 @@ export default class Zenko extends World<ZenkoWorldParameters> {
             name || this.getSaved<string>('accountName') || `${constants.ACCOUNT_NAME}${randomString()}`;
         if (Identity.hasIdentity(IdentityEnum.ACCOUNT, accountName) && !force) {
             Identity.useIdentity(IdentityEnum.ACCOUNT, accountName);
+            this.saveIdentityInformation(accountName, IdentityEnum.ACCOUNT, accountName);
             return accountName;
         }
 
