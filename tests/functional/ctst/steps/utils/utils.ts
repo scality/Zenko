@@ -190,7 +190,8 @@ async function createBucketWithConfiguration(
     }
     world.logger.debug('Creating bucket', { bucket: usedBucketName, withObjectLock, retentionMode, withVersioning });
     await S3.createBucket(world.getCommandParameters());
-    if (withVersioning === 'with') {
+    // Object Lock turns versioning on, and Cloudserver refuses to change it then
+    if (withVersioning === 'with' && withObjectLock !== 'with') {
         world.addCommandParameter({ versioningConfiguration: 'Status=Enabled' });
         await S3.putBucketVersioning(world.getCommandParameters());
     }

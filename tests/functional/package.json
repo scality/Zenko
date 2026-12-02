@@ -10,6 +10,7 @@
         "@aws-sdk/client-iam": "^3.901.0",
         "@aws-sdk/client-s3": "^3.931.0",
         "@aws-sdk/client-sts": "^3.901.0",
+        "@aws-sdk/types": "^3.975.0",
         "@azure/storage-blob": "^12.33.0",
         "@azure/storage-queue": "^12.31.0",
         "@cucumber/cucumber": "^13.2.0",
@@ -36,8 +37,8 @@
         "tsconfig-paths": "^4.2.0",
         "typescript": "^5.8.3",
         "uuid": "^14.0.0",
-        "vaultclient": "scality/vaultclient#8.5.6",
-        "werelogs": "git+https://github.com/scality/werelogs#8.2.4"
+        "vaultclient": "scality/vaultclient#8.5.10",
+        "werelogs": "git+https://github.com/scality/werelogs#8.2.5"
     },
     "scripts": {
         "build:cucumber": "tsc --build tsconfig.json",

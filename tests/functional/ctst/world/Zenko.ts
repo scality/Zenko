@@ -7,23 +7,13 @@ import { Credentials } from '@aws-sdk/client-sts';
 import { aws4Interceptor } from 'aws4-axios';
 import { runOnceAcrossWorkers } from 'common/WorkerCoordination';
 import Werelogs from 'werelogs';
-import {
-    CacheHelper,
-    ClientOptions,
-    Command,
-    IAM,
-    Identity,
-    IdentityEnum,
-    STS,
-    SuperAdmin,
-    AWSCredentials,
-    Logger,
-} from 'cli-testing';
+import { CacheHelper, Command, IAM, Identity, IdentityEnum, STS, SuperAdmin, Logger } from 'cli-testing';
 
 import { extractPropertyFromResults, sleep, randomString, isAccessKeys } from '../common/utils';
 import constants from '../common/constants';
 import AzureClient from 'clients/azure';
 import { BackbeatRoutesClient } from '@scality/cloudserverclient';
+import { AwsCredentialIdentity } from '@aws-sdk/types';
 import { KubernetesClient } from 'clients/k8s';
 import ZenkoDrctl from 'steps/dr/drctl';
 import assert from 'assert';
@@ -51,7 +41,12 @@ export enum EntityType {
     ASSUME_ROLE_USER_CROSS_ACCOUNT = 'ASSUME_ROLE_USER_CROSS_ACCOUNT',
 }
 
-export interface ZenkoWorldParameters extends ClientOptions {
+export interface ZenkoWorldParameters {
+    subdomain: string;
+    ssl: boolean;
+    port: string;
+    AdminAccessKey: string;
+    AdminSecretKey: string;
     AccountName: string;
     AccountAccessKey: string;
     AccountSecretKey: string;
@@ -291,7 +286,7 @@ export default class Zenko extends World<ZenkoWorldParameters> {
                     decision = false;
                 }
             } catch (err) {
-                CacheHelper.logger.debug('Error when parsing JSON', {
+                this.logger.debug('Error when parsing JSON', {
                     err,
                     stdout: res.stdout,
                 });
@@ -524,6 +519,7 @@ export default class Zenko extends World<ZenkoWorldParameters> {
             name || this.getSaved<string>('accountName') || `${constants.ACCOUNT_NAME}${randomString()}`;
         if (Identity.hasIdentity(IdentityEnum.ACCOUNT, accountName) && !force) {
             Identity.useIdentity(IdentityEnum.ACCOUNT, accountName);
+            this.saveIdentityInformation(accountName, IdentityEnum.ACCOUNT, accountName);
             return accountName;
         }
 
@@ -622,7 +618,7 @@ export default class Zenko extends World<ZenkoWorldParameters> {
         if (!userCredentials) {
             throw new Error('Error when trying to create access key for user');
         }
-        const extractedCredentials: AWSCredentials = {
+        const extractedCredentials: AwsCredentialIdentity = {
             accessKeyId: userCredentials.AccessKeyId!,
             secretAccessKey: userCredentials.SecretAccessKey!,
         };
@@ -731,8 +727,8 @@ export default class Zenko extends World<ZenkoWorldParameters> {
      * @param {Object.<string,*>} parameters - the client-provided parameters
      * @returns {undefined}
      */
-    static async init(parameters: ZenkoWorldParameters) {
-        CacheHelper.logger.debug('Initializing Zenko', {
+    static async init(parameters: ZenkoWorldParameters, logger: Werelogs.RequestLogger) {
+        logger.debug('Initializing Zenko', {
             parameters,
         });
         // Create the default account for each site configured
@@ -742,19 +738,16 @@ export default class Zenko extends World<ZenkoWorldParameters> {
             Identity.useIdentity(IdentityEnum.ADMIN, site.adminIdentityName);
             const accountName = site.accountName;
             assert(accountName, `Account name is not defined for site ${siteKey}`);
-            CacheHelper.logger.debug('Initializing account for Zenko site', {
+            logger.debug('Initializing account for Zenko site', {
                 siteKey,
                 accountName,
             });
 
             if (!Identity.hasIdentity(IdentityEnum.ACCOUNT, accountName)) {
                 Identity.useIdentity(IdentityEnum.ADMIN, site.adminIdentityName);
-                await runOnceAcrossWorkers(
-                    { lockName: `account-init-${accountName}`, logger: CacheHelper.logger },
-                    async () => {
-                        await SuperAdmin.createAccount({ accountName });
-                    },
-                );
+                await runOnceAcrossWorkers({ lockName: `account-init-${accountName}`, logger }, async () => {
+                    await SuperAdmin.createAccount({ accountName });
+                });
                 // Waiting until the account exists, in case of parallel mode.
                 let remaining = constants.MAX_ACCOUNT_CHECK_RETRIES;
                 let account = await SuperAdmin.getAccount({ accountName });
@@ -782,7 +775,7 @@ export default class Zenko extends World<ZenkoWorldParameters> {
                     accountAccessKeys.secretAccessKey = accessKeys.secretAccessKey;
                 }
 
-                CacheHelper.logger.debug('Adding account identity', {
+                logger.debug('Adding account identity', {
                     accountName,
                     accountAccessKeys,
                 });
@@ -790,10 +783,10 @@ export default class Zenko extends World<ZenkoWorldParameters> {
             }
         }
 
-        const accountName = this.sites['source']?.accountName || CacheHelper.parameters.AccountName!;
+        const accountName = this.sites['source']?.accountName || parameters.AccountName;
         const accountAccessKeys = Identity.getCredentialsForIdentity(
             IdentityEnum.ACCOUNT,
-            this.sites['source']?.accountName || CacheHelper.parameters.AccountName!,
+            this.sites['source']?.accountName || parameters.AccountName,
         ) || {
             accessKeyId: '',
             secretAccessKey: '',
@@ -964,7 +957,7 @@ export default class Zenko extends World<ZenkoWorldParameters> {
      */
     static async teardown() {}
 
-    async metadataSearchResponseCode(userCredentials: AWSCredentials, bucketName: string) {
+    async metadataSearchResponseCode(userCredentials: AwsCredentialIdentity, bucketName: string) {
         return await this.awsS3Request(
             'GET',
             `/${bucketName}/?search=${encodeURIComponent('key LIKE "file"')}`,
@@ -972,7 +965,7 @@ export default class Zenko extends World<ZenkoWorldParameters> {
         );
     }
 
-    async putObjectVersionResponseCode(userCredentials: AWSCredentials, bucketName: string, objectKey: string) {
+    async putObjectVersionResponseCode(userCredentials: AwsCredentialIdentity, bucketName: string, objectKey: string) {
         return await this.awsS3Request('PUT', `/${bucketName}/${objectKey}`, userCredentials, {
             'x-scal-s3-version-id': '',
         });
@@ -981,7 +974,7 @@ export default class Zenko extends World<ZenkoWorldParameters> {
     async awsS3Request(
         method: Method,
         path: string,
-        userCredentials: AWSCredentials,
+        userCredentials: AwsCredentialIdentity,
         headers: object = {},
         payload: object = {},
     ): Promise<Command> {
