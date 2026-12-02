@@ -223,6 +223,9 @@ test.each([
     // Post-step: create-github-app-token revokes token via DELETE /installation/token,
     // which cannot be matched by moctokit.rest.apps.revokeInstallationAccessToken()
     nock('http://api.github.com').delete('/installation/token').reply(204).persist();
+    // action-gh-release@v3 looks releases up through GraphQL first, and falls back to the
+    // listReleases mocks below when the endpoint answers 404
+    nock('http://api.github.com').post('/graphql').reply(404).persist();
 
     const result = await act.runEvent("workflow_dispatch", {
         logFile: process.env.ACT_LOG
