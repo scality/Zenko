@@ -1,4 +1,4 @@
-import { IWorldOptions, World, setWorldConstructor } from '@cucumber/cucumber';
+import { World, setWorldConstructor } from '@cucumber/cucumber';
 import { DLQMessage, dlqKey } from 'steps/utils/kafka';
 import axios, { AxiosRequestConfig, AxiosResponse, Method } from 'axios';
 import { S3Client } from '@aws-sdk/client-s3';
@@ -15,7 +15,6 @@ import { AssumeRoleCommand, AssumeRoleWithWebIdentityCommand, Credentials, STSCl
 import { aws4Interceptor } from 'aws4-axios';
 import { runOnceAcrossWorkers } from 'common/WorkerCoordination';
 import Werelogs from 'werelogs';
-import { Logger } from 'cli-testing';
 
 import { sleep, randomString, isAccessKeys } from '../common/utils';
 import constants from '../common/constants';
@@ -238,15 +237,6 @@ export default class Zenko extends World<ZenkoWorldParameters> {
         const list = Zenko.dlqBuffer.get(key) ?? [];
         list.push(msg);
         Zenko.dlqBuffer.set(key, list);
-    }
-
-    /**
-     * @constructor
-     * @param {Object} options - parameters provided as a CLI parameter when running the tests
-     */
-    constructor(options: IWorldOptions<ZenkoWorldParameters>) {
-        super(options);
-        Logger.createLogger(this);
     }
 
     private static createVaultAdmin(
