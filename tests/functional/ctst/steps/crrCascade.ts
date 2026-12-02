@@ -7,12 +7,12 @@ import {
     PutBucketVersioningCommand,
     PutObjectCommand,
     PutObjectTaggingCommand,
+    S3Client,
     StorageClass,
 } from '@aws-sdk/client-s3';
 import assert from 'assert';
 import { assertBudgetFitsStepTimeout, sleep, randomString } from 'common/utils';
-import { Identity, IdentityEnum, SuperAdmin } from 'cli-testing';
-import Zenko from 'world/Zenko';
+import Zenko, { Site } from 'world/Zenko';
 
 const REPLICATE_STEP_TIMEOUT_MS = 300_000;
 const LOOP_GUARD_STEP_TIMEOUT_MS = 120_000;
@@ -31,11 +31,12 @@ export interface CRRAccountInfo {
 
 Given('a versioned bucket exists in location {string}', async function (this: Zenko, location: string) {
     const bucket = `cascade-${randomString().toLowerCase()}`;
-    Identity.useIdentity(IdentityEnum.ACCOUNT, location);
+    // The next steps act as the account of the location
+    this.useIdentity(Zenko.getAccount(location));
     // Persist the identity so the default After-hook cleanup targets the
     // same account that owns the buckets created here (and by later steps).
     this.addToSaved('accountName', location);
-    const client = this.createS3Client();
+    const client = this.s3;
     await client.send(new CreateBucketCommand({ Bucket: bucket }));
     await client.send(
         new PutBucketVersioningCommand({
@@ -50,19 +51,18 @@ Given('a versioned bucket exists in location {string}', async function (this: Ze
 Given('the bucket in location {string} is used', function (this: Zenko, location: string) {
     const bucket = this.getSaved<Record<string, string>>('cascadeBuckets')?.[location];
     assert(bucket, `no cascade bucket in location '${location}'`);
-    Identity.useIdentity(IdentityEnum.ACCOUNT, location);
+    // The next steps act as the account of the location
+    this.useIdentity(Zenko.getAccount(location));
     this.addToSaved('accountName', location);
     this.addToSaved('bucketName', bucket);
 });
 
-Given('the account of location {string} has access keys', async (location: string) => {
+Given('the account of location {string} has access keys', async function (this: Zenko, location: string) {
     const letter = ['A', 'B', 'C'].find(l => process.env[`CRR_LOCATION_${l}_NAME`] === location);
     assert(letter, `'${location}' is not a CRR location`);
     const accountName = process.env[`CRR_ACCOUNT_${letter}_NAME`] || `crr-account-${letter.toLowerCase()}`;
-    Identity.useIdentity(IdentityEnum.ADMIN, Zenko.PRIMARY_SITE_NAME);
-    const keys = await SuperAdmin.generateAccountAccessKey({ accountName });
-    Identity.addIdentity(IdentityEnum.ACCOUNT, location, keys, undefined, true, true);
-    Identity.useIdentity(IdentityEnum.ACCOUNT, location);
+    const keys = await Zenko.vaultAdmin().generateAccountAccessKey(accountName);
+    this.useDefaultAccount(Zenko.saveAccount(location, keys, Site.PRIMARY));
 });
 
 Given(
@@ -76,8 +76,7 @@ Given(
             `arn:aws:iam::${infoByLocation[dstLocation].AccountId}:role/${roleName}`,
         ].join(',');
 
-        Identity.useIdentity(IdentityEnum.ACCOUNT, srcLocation);
-        await this.createS3Client().send(
+        await this.clientsOf(Zenko.getAccount(srcLocation)).s3.send(
             new PutBucketReplicationCommand({
                 Bucket: cascadeBuckets[srcLocation],
                 ReplicationConfiguration: {
@@ -98,12 +97,7 @@ Given(
     },
 );
 
-async function putCascadeObject(
-    client: ReturnType<Zenko['createS3Client']>,
-    bucket: string,
-    key: string,
-    bodySize = 0,
-): Promise<string> {
+async function putCascadeObject(client: S3Client, bucket: string, key: string, bodySize = 0): Promise<string> {
     const marker = randomString().toLowerCase();
     await client.send(
         new PutObjectCommand({
@@ -120,8 +114,12 @@ When(
     'an object {string} of {int} bytes is put in location {string}',
     async function (this: Zenko, objectName: string, bodySize: number, location: string) {
         const cascadeBuckets = this.getSaved<Record<string, string>>('cascadeBuckets');
-        Identity.useIdentity(IdentityEnum.ACCOUNT, location);
-        const marker = await putCascadeObject(this.createS3Client(), cascadeBuckets[location], objectName, bodySize);
+        const marker = await putCascadeObject(
+            this.clientsOf(Zenko.getAccount(location)).s3,
+            cascadeBuckets[location],
+            objectName,
+            bodySize,
+        );
         this.addToSaved('cascadeObjectName', objectName);
         this.addToSaved('cascadeSourceLocation', location);
         this.addToSaved('cascadeLastMarker', marker);
@@ -134,8 +132,7 @@ When(
     async function (this: Zenko, objectName: string, location: string) {
         const cascadeBuckets = this.getSaved<Record<string, string>>('cascadeBuckets');
         const tagValue = randomString().toLowerCase();
-        Identity.useIdentity(IdentityEnum.ACCOUNT, location);
-        await this.createS3Client().send(
+        await this.clientsOf(Zenko.getAccount(location)).s3.send(
             new PutObjectTaggingCommand({
                 Bucket: cascadeBuckets[location],
                 Key: objectName,
@@ -155,8 +152,7 @@ Then(
         const objectName = this.getSaved<string>('cascadeObjectName');
         const tagValue = this.getSaved<string>('cascadeTagValue');
         const deadline = Date.now() + timeoutSeconds * 1000;
-        Identity.useIdentity(IdentityEnum.ACCOUNT, location);
-        const client = this.createS3Client();
+        const client = this.clientsOf(Zenko.getAccount(location)).s3;
         while (Date.now() < deadline) {
             const res = await client.send(new GetObjectTaggingCommand({ Bucket: bucket, Key: objectName }));
             const found = res.TagSet?.some(tag => tag.Key === 'cascade-test-tag' && tag.Value === tagValue);
@@ -177,8 +173,7 @@ Then(
         const bucket = this.getSaved<Record<string, string>>('cascadeBuckets')[location];
         const objectName = this.getSaved<string>('cascadeObjectName');
         const deadline = Date.now() + timeoutSeconds * 1000;
-        Identity.useIdentity(IdentityEnum.ACCOUNT, location);
-        const client = this.createS3Client();
+        const client = this.clientsOf(Zenko.getAccount(location)).s3;
         const expectedContentLength = this.getSaved<number>('cascadeExpectedContentLength');
         let lastStatus = 'unknown';
         while (Date.now() < deadline) {
@@ -225,8 +220,7 @@ Then(
         const objectName = this.getSaved<string>('cascadeObjectName');
         const bucket = cascadeBuckets[location];
         const deadline = Date.now() + waitSeconds * 1000;
-        Identity.useIdentity(IdentityEnum.ACCOUNT, location);
-        const client = this.createS3Client();
+        const client = this.clientsOf(Zenko.getAccount(location)).s3;
         while (Date.now() < deadline) {
             const result = await client.send(new HeadObjectCommand({ Bucket: bucket, Key: objectName }));
             assert.notStrictEqual(
@@ -247,8 +241,9 @@ async function cascadeUnsettledReason(world: Zenko): Promise<string | undefined>
     const sourceLocation = world.getSaved<string>('cascadeSourceLocation');
 
     for (const [location, bucket] of Object.entries(cascadeBuckets)) {
-        Identity.useIdentity(IdentityEnum.ACCOUNT, location);
-        const res = await world.createS3Client().send(new HeadObjectCommand({ Bucket: bucket, Key: objectName }));
+        const res = await world
+            .clientsOf(Zenko.getAccount(location))
+            .s3.send(new HeadObjectCommand({ Bucket: bucket, Key: objectName }));
 
         const expectedStatus = location === sourceLocation ? 'COMPLETED' : 'REPLICA';
         if (res.ReplicationStatus !== expectedStatus) {
@@ -309,10 +304,7 @@ When(
         const cascadeBuckets = this.getSaved<Record<string, string>>('cascadeBuckets');
 
         const clientByLocation = Object.fromEntries(
-            Object.keys(cascadeBuckets).map(location => {
-                Identity.useIdentity(IdentityEnum.ACCOUNT, location);
-                return [location, this.createS3Client()];
-            }),
+            Object.keys(cascadeBuckets).map(location => [location, this.clientsOf(Zenko.getAccount(location)).s3]),
         );
 
         const writtenMarkers = new Set<string>();
@@ -340,10 +332,7 @@ Then(
         const writtenMarkers = new Set(this.getSaved<string[]>('cascadeWrittenMarkers') ?? []);
         const deadline = Date.now() + timeoutSeconds * 1000;
         const clientByLocation = Object.fromEntries(
-            Object.keys(cascadeBuckets).map(location => {
-                Identity.useIdentity(IdentityEnum.ACCOUNT, location);
-                return [location, this.createS3Client()];
-            }),
+            Object.keys(cascadeBuckets).map(location => [location, this.clientsOf(Zenko.getAccount(location)).s3]),
         );
 
         while (Date.now() < deadline) {
