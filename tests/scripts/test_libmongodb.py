@@ -29,15 +29,17 @@ LIBMONGODB = (
     / "libmongodb.sh"
 )
 
-# Verbatim mongosh 2.9.2 preamble. The ``directConnection=true`` substring is
-# the whole point of these tests: a fixture without it would happily pass on
-# the broken implementation.
+# The mongosh preamble, shaped as mongosh prints it. The
+# ``directConnection=true`` substring is the whole point of these tests: a
+# fixture without it would happily pass on the broken implementation.
+# ``Using MongoDB`` is the server's own version, so it tracks the version the
+# image ships; the mongosh version is tooling noise no helper looks at.
 MONGOSH_BANNER = (
     "Current Mongosh Log ID:\t6a7ddf270f5d3c6ed07e2c0c\n"
     "Connecting to:\t\tmongodb://h:27017/admin"
-    "?directConnection=true&appName=mongosh+2.9.2\n"
-    "Using MongoDB:\t\t8.0.13\n"
-    "Using Mongosh:\t\t2.9.2\n"
+    "?directConnection=true&appName=mongosh\n"
+    "Using MongoDB:\t\t8.0.30\n"
+    "Using Mongosh:\t\tx.y.z\n"
     "\n"
 )
 
