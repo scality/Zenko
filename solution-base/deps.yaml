@@ -4,7 +4,7 @@
 mongodb-sharded:
   sourceRegistry: ghcr.io
   image: scality/zenko/mongodb-sharded
-  tag: "8.0.13"
+  tag: '8.0.30'
 mongodb-sharded-exporter:
   sourceRegistry: ghcr.io
   image: scality/zenko/mongodb-exporter
