@@ -1,7 +1,7 @@
 # Copyright Broadcom, Inc. All Rights Reserved.
 # SPDX-License-Identifier: APACHE-2.0
 
-FROM docker.io/bitnami/minideb:bookworm@sha256:f9866d12dc97d99f6dddfc4ed624186e414807ab39190025ba0d01b997dc2b0c
+FROM docker.io/bitnami/minideb:bookworm@sha256:229bd1b1cef24cd8cabbf3380cd305218892113f68caa687c6d2763b952fb85d
 
 ARG DOWNLOADS_URL="downloads.bitnami.com/files/stacksmith"
 ARG TARGETARCH
