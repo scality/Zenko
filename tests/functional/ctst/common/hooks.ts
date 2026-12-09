@@ -6,7 +6,9 @@ import {
     setParallelCanAssign,
     parallelCanAssignHelpers,
     ITestCaseHookParameter,
+    Status,
 } from '@cucumber/cucumber';
+import Werelogs from 'werelogs';
 import Zenko from '../world/Zenko';
 import { runOnceAcrossWorkers } from 'common/WorkerCoordination';
 import { prepareQuotaScenarios, teardownQuotaScenarios } from 'steps/quotas/quotas';
@@ -19,7 +21,22 @@ import { cleanupAccount } from './utils';
 import { waitForZenkoToStabilize } from 'steps/utils/kubernetes';
 import { startDLQConsumer, stopDLQConsumer } from 'steps/utils/kafka';
 
-import 'cli-testing/hooks/Logger';
+type LogLevel = 'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal';
+Werelogs.configure({
+    level: (process.env.LOG_LEVEL || 'info') as LogLevel,
+    dump: (process.env.LOG_DUMP_LEVEL || 'error') as LogLevel,
+});
+
+Before(function (this: Zenko, { pickle }: ITestCaseHookParameter) {
+    this.logger.addDefaultFields({ scenario: pickle.name });
+});
+
+// After hooks run in reverse order, so defining it before the others makes it run last
+After(function (this: Zenko, { result }) {
+    if (result && [Status.FAILED, Status.UNDEFINED, Status.AMBIGUOUS, Status.UNKNOWN].includes(result.status)) {
+        this.logger.end().error('scenario failed', { status: result.status });
+    }
+});
 
 // HTTPS should not cause any error for CTST
 process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
