@@ -136,7 +136,7 @@ zenko-operator:
   sourceRegistry: ghcr.io/scality
   dashboard: zenko-operator/zenko-operator-dashboards
   image: zenko-operator
-  tag: a4615d6f25f7e9bed22c49d4a9a06962b3741104
+  tag: 440659d77cb562c75f01a5e7ed841f1e0b617c22
   envsubst: ZENKO_OPERATOR_TAG
 zookeeper:
   sourceRegistry: ghcr.io/scality/zenko
