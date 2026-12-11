@@ -114,6 +114,7 @@ const actionPermissions: ActionPermissionsType[] = [
         action: 'PutObjectLockConfiguration',
         permissions: ['s3:PutBucketObjectLockConfiguration'],
         expectedResultOnAllowTest: 'InvalidBucketState',
+        excludePermissionOnBucketObjects: true,
     },
     {
         action: 'PutObject',
@@ -221,6 +222,7 @@ const actionPermissions: ActionPermissionsType[] = [
         action: 'GetObjectLockConfiguration',
         permissions: ['s3:GetBucketObjectLockConfiguration'],
         expectedResultOnAllowTest: 'ObjectLockConfigurationNotFoundError',
+        excludePermissionOnBucketObjects: true,
     },
     {
         action: 'GetObject',
