@@ -27,21 +27,6 @@ When(
     },
 );
 
-Then('the ListObjectsV2 response should contain {string}', function (this: Zenko, attributes: string) {
-    const result = this.getResult();
-    const parsed = safeJsonParse<{ Contents: Record<string, unknown>[] }>(result.stdout);
-    assert(parsed.ok, `Failed to parse ListObjectsV2 response: ${parsed.error}`);
-    assert(parsed.result!.Contents, 'Expected Contents in response');
-    assert(parsed.result!.Contents!.length > 0, 'Expected at least one object in Contents');
-
-    const attributesList = attributes.split(',').map(attr => attr.trim());
-    for (const object of parsed.result!.Contents!) {
-        for (const attr of attributesList) {
-            assert(attr in object, `Expected attribute "${attr}" not found in listed object`);
-        }
-    }
-});
-
 Then('the ListObjectsV2 response should contain {int} objects', function (this: Zenko, expectedCount: number) {
     const result = this.getResult();
     const parsed = safeJsonParse<{ Contents: Record<string, unknown>[] }>(result.stdout);
