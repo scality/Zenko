@@ -21,7 +21,8 @@ Feature: ListObjectsV2
         When the user calls ListObjectsV2 on the bucket with optional attributes "RestoreStatus"
         Then the operation finished without error
         And the ListObjectsV2 response should contain 3 objects
-        And the ListObjectsV2 response should contain "RestoreStatus"
+        # RestoreStatus is only returned for objects being or having been restored
+        And the ListObjectsV2 response should contain "RestoreStatus" with values ""
 
     @2.14.0
     @PreMerge
