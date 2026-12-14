@@ -777,7 +777,9 @@ class ReplicationUtility {
     }
 
     // Continue getting head object while the status is PENDING or PROCESSING.
-    waitUntilReplicated(bucketName, key, versionId, cb) {
+    // With timeoutMs, fail with the last seen status instead of polling forever.
+    waitUntilReplicated(bucketName, key, versionId, cb, timeoutMs = Infinity) {
+        const deadline = Date.now() + timeoutMs;
         return async.doWhilst(
             callback =>
                 this.s3
@@ -797,6 +799,13 @@ class ReplicationUtility {
                             `Unexpected CRR failure occurred: ${JSON.stringify(data)}`,
                         );
                         if (status === 'PENDING' || status === 'PROCESSING') {
+                            if (Date.now() >= deadline) {
+                                return cbOnce(
+                                    new Error(
+                                        `Replication of ${bucketName}/${key} still ${status} after ${timeoutMs}ms`,
+                                    ),
+                                );
+                            }
                             return setTimeout(() => cbOnce(null, status), 2000);
                         }
                         return cbOnce(null, status);
@@ -905,7 +914,8 @@ class ReplicationUtility {
     compareObjectsAWS(srcBucket, destBucket, key, optionalField, cb) {
         return async.series(
             [
-                next => this.waitUntilReplicated(srcBucket, key, undefined, next),
+                // Stay under the 300s mocha timeout so a stuck replication reports its status
+                next => this.waitUntilReplicated(srcBucket, key, undefined, next, 240000),
                 next => this.getObject(srcBucket, key, next),
                 next => this._setS3Client(awsS3Client).getObject(destBucket, `${srcBucket}/${key}`, next),
             ],
@@ -915,23 +925,29 @@ class ReplicationUtility {
                     return cb(err);
                 }
 
-                const srcData = data[1];
-                const destData = data[2];
-                assert.strictEqual(srcData.ReplicationStatus, 'COMPLETED');
-                assert.strictEqual(srcData.ContentLength, destData.ContentLength);
-                this._compareObjectBody(srcData.Body, destData.Body);
-                const srcUserMD = srcData.Metadata;
-                assert.strictEqual(srcUserMD[`${destAWSLocation}-version-id`], destData.VersionId);
-                assert.strictEqual(srcUserMD[`${destAWSLocation}-replication-status`], 'COMPLETED');
-                const destUserMD = destData.Metadata;
-                assert.strictEqual(destUserMD['scal-version-id'], srcData.VersionId);
-                assert.strictEqual(destUserMD['scal-replication-status'], 'REPLICA');
-                if (optionalField === 'Metadata') {
-                    assert.strictEqual(srcUserMD.customkey, 'customValue');
-                    assert.strictEqual(destUserMD.customkey, 'customValue');
-                }
-                if (optionalField && optionalField !== 'Metadata') {
-                    assert.strictEqual(srcData[optionalField], destData[optionalField]);
+                // Called from within getObject's promise chain: a thrown assertion
+                // would be caught there and invoke this callback a second time.
+                try {
+                    const srcData = data[1];
+                    const destData = data[2];
+                    assert.strictEqual(srcData.ReplicationStatus, 'COMPLETED');
+                    assert.strictEqual(srcData.ContentLength, destData.ContentLength);
+                    this._compareObjectBody(srcData.Body, destData.Body);
+                    const srcUserMD = srcData.Metadata;
+                    assert.strictEqual(srcUserMD[`${destAWSLocation}-version-id`], destData.VersionId);
+                    assert.strictEqual(srcUserMD[`${destAWSLocation}-replication-status`], 'COMPLETED');
+                    const destUserMD = destData.Metadata;
+                    assert.strictEqual(destUserMD['scal-version-id'], srcData.VersionId);
+                    assert.strictEqual(destUserMD['scal-replication-status'], 'REPLICA');
+                    if (optionalField === 'Metadata') {
+                        assert.strictEqual(srcUserMD.customkey, 'customValue');
+                        assert.strictEqual(destUserMD.customkey, 'customValue');
+                    }
+                    if (optionalField && optionalField !== 'Metadata') {
+                        assert.strictEqual(srcData[optionalField], destData[optionalField]);
+                    }
+                } catch (assertionErr) {
+                    return cb(assertionErr);
                 }
                 return cb();
             },
