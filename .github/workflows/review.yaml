@@ -4,8 +4,6 @@ run-name: "Code Review for #${{ github.event.pull_request.number || inputs.pr_nu
 on:
   pull_request:
     types: [opened, synchronize]
-  pull_request_target:
-    types: [opened, synchronize]
   workflow_dispatch:
     inputs:
       pr_number:
@@ -14,7 +12,7 @@ on:
 
 jobs:
   review:
-    if: github.event_name != 'pull_request_target' && github.actor != 'dependabot[bot]'
+    if: github.actor != 'dependabot[bot]'
     uses: scality/workflows/.github/workflows/claude-code-review.yml@v2
     with:
       allowed-tools: >-
@@ -22,7 +20,7 @@ jobs:
     secrets: inherit
 
   review-dependency-bump:
-    if: github.event_name == 'pull_request_target' && github.actor == 'dependabot[bot]'
+    if: github.actor == 'dependabot[bot]'
     uses: scality/workflows/.github/workflows/claude-code-dependency-review.yml@v2
     with:
       ACTIONS_APP_ID: ${{ vars.ACTIONS_APP_ID }}
