@@ -21,3 +21,6 @@ it is deleted to free the uid. Moving ZooKeeper to another uid instead would cha
 Update `zookeeper.tag` in `solution/deps.yaml` -- it is `<zookeeper version>-<operator version>`, and
 both halves are passed to the build -- and `ZK_OPERATOR_COMMIT` in the Dockerfile to the commit that
 operator tag points at. The build asserts the two agree, so a mismatch fails loudly.
+
+The ZooKeeper version must also be the one the operator builds `zu.jar` against (`zookeeperVersion`
+in `docker/zu/build.gradle.kts` upstream), which the build checks as well.

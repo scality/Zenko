@@ -11,10 +11,10 @@
 # scripts on top:
 # https://github.com/adobe/zookeeper-operator/tree/master/docker
 
-ARG ZK_VERSION=3.9.6
+ARG ZK_VERSION=3.9.7
 ARG ZK_OPERATOR_REPO=https://github.com/adobe/zookeeper-operator.git
-ARG ZK_OPERATOR_VERSION=0.2.15-adobe-20260924
-ARG ZK_OPERATOR_COMMIT=fd2633ddf15e12eadc66e4388b47585885c4742d
+ARG ZK_OPERATOR_VERSION=0.2.15-adobe-20261118
+ARG ZK_OPERATOR_COMMIT=4b580e5daecb97df1b153e2fd8a98f7ad187cc8c
 
 # ZooKeeper distribution, PGP-verified
 FROM alpine:3.24.2 AS zk_dist
@@ -39,6 +39,7 @@ RUN set -eux; \
 # through the project's own wrapper.
 FROM eclipse-temurin:21.0.13.1_2-jdk-noble AS zu_build
 
+ARG ZK_VERSION
 ARG ZK_OPERATOR_REPO
 ARG ZK_OPERATOR_VERSION
 ARG ZK_OPERATOR_COMMIT
@@ -53,7 +54,10 @@ RUN git clone --depth 1 --branch "${ZK_OPERATOR_VERSION}" "${ZK_OPERATOR_REPO}" 
     test "$(git -C /src rev-parse HEAD)" = "${ZK_OPERATOR_COMMIT}"
 
 WORKDIR /src/docker/zu
-RUN ./gradlew --console=plain --no-daemon shadowJar
+# zu links against the ZooKeeper client, so it must match the server we ship. Upstream targets
+# the Java release of its own (Oracle) image unless told otherwise.
+RUN grep -qx "val zookeeperVersion = \"${ZK_VERSION}\"" build.gradle.kts && \
+    ./gradlew --console=plain --no-daemon -PjavaVersion=21 shadowJar
 
 ####################################################################################################
 # runtime

@@ -141,5 +141,5 @@ zenko-operator:
 zookeeper:
   sourceRegistry: ghcr.io/scality/zenko
   image: zookeeper
-  tag: 3.9.6-0.2.15-adobe-20260924
+  tag: 3.9.7-0.2.15-adobe-20261118
   envsubst: ZOOKEEPER_TAG
