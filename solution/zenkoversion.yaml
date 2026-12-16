@@ -155,7 +155,7 @@ spec:
     backbeatGCVaultAuthorized: true
     enableVersionIdV2Format: true
     directToCold: true
-    listenAllBuckets: true
+    listenAllBuckets: false
   capabilities:
     lifecycleRules:
       - Expiration

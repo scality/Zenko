@@ -142,7 +142,7 @@ create_encryption_secret()
 create_encryption_secret
 
 env $(dependencies_env) envsubst < ${ZENKOVERSION_PATH} | \
-    yq "del(.spec.dashboards[] | select(.tag == \"${ZENKO_VERSION_NAME}\"))" | \
+    yq "del(.spec.dashboards[] | select(.tag == \"${ZENKO_VERSION_NAME}\")) | .spec.featureFlags.listenAllBuckets = true" | \
     kubectl -n ${NAMESPACE} apply -f -
 env $(dependencies_env) envsubst < ${ZENKO_CR_PATH} | kubectl -n ${NAMESPACE} apply -f -
 
