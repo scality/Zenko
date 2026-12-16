@@ -245,6 +245,12 @@ jobs:
           password: '${{ github.token }}'
           registry: ghcr.io
 
+      - name: Login to Docker Hub
+        uses: docker/login-action@v4
+        with:
+          username: '${{ secrets.DOCKERHUB_LOGIN }}'
+          password: '${{ secrets.DOCKERHUB_PASSWORD }}'
+
       - name: Compute docs builder image tag
         env:
           REPO: ${{ github.repository }}
@@ -356,6 +362,11 @@ jobs:
           username: '${{ github.repository_owner }}'
           password: '${{ github.token }}'
           registry: ghcr.io
+      - name: Login to Docker Hub
+        uses: docker/login-action@v4
+        with:
+          username: '${{ secrets.DOCKERHUB_LOGIN }}'
+          password: '${{ secrets.DOCKERHUB_PASSWORD }}'
       - name: Setup Node environment
         id: setup-access
         uses: ./.github/actions/setup-node-env
@@ -426,6 +437,11 @@ jobs:
           username: '${{ github.repository_owner }}'
           password: '${{ github.token }}'
           registry: ghcr.io
+      - name: Login to Docker Hub
+        uses: docker/login-action@v4
+        with:
+          username: '${{ secrets.DOCKERHUB_LOGIN }}'
+          password: '${{ secrets.DOCKERHUB_PASSWORD }}'
       - name: Setup Node environment
         id: setup-access
         uses: ./.github/actions/setup-node-env
@@ -495,6 +511,11 @@ jobs:
           username: '${{ github.repository_owner }}'
           password: '${{ github.token }}'
           registry: ghcr.io
+      - name: Login to Docker Hub
+        uses: docker/login-action@v4
+        with:
+          username: '${{ secrets.DOCKERHUB_LOGIN }}'
+          password: '${{ secrets.DOCKERHUB_PASSWORD }}'
       - name: Setup Node environment
         id: setup-access
         uses: ./.github/actions/setup-node-env
@@ -553,6 +574,11 @@ jobs:
           username: '${{ github.repository_owner }}'
           password: '${{ github.token }}'
           registry: ghcr.io
+      - name: Login to Docker Hub
+        uses: docker/login-action@v4
+        with:
+          username: '${{ secrets.DOCKERHUB_LOGIN }}'
+          password: '${{ secrets.DOCKERHUB_PASSWORD }}'
       - name: Setup Node environment
         id: setup-access
         uses: ./.github/actions/setup-node-env
