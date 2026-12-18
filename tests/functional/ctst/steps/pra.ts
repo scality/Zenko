@@ -3,13 +3,14 @@ import Zenko from 'world/Zenko';
 import ZenkoDrctl from './dr/drctl';
 import { displayCRStatus, getDRSink, getDRSource } from './utils/kubernetes';
 import { putObject, restoreObject, verifyObjectLocation } from 'steps/utils/utils';
-import { Identity, IdentityEnum, S3, SuperAdmin } from 'cli-testing';
+import { DeleteObjectCommand, HeadObjectCommand } from '@aws-sdk/client-s3';
 import { createUniqueBucket } from 'common/common';
+import { ApiResult, settle } from 'common/result';
 import constants from 'common/constants';
 import { safeJsonParse, sleep } from 'common/utils';
 import { PrometheusDriver } from 'prometheus-query';
 import assert from 'assert';
-import { EntityType } from 'world/Zenko';
+import { EntityType, Site } from 'world/Zenko';
 
 enum ZenkoDrSinkPhases {
     ZenkoDRSinkPhaseNew = 'New',
@@ -43,23 +44,32 @@ interface DrState {
     };
 }
 
-function useSiteIdentity(site: string) {
-    const accountName = Zenko.sites['source'].accountName;
-    Identity.useIdentity(IdentityEnum.ACCOUNT, site === 'DR' ? `${accountName}-replicated` : accountName);
+function siteOf(site: string): Site {
+    return site === 'DR' ? Site.DR : Site.PRIMARY;
+}
+
+// The test account on a site: on the DR site, the one replicated from the primary site
+function siteAccount(world: Zenko, site: string) {
+    const accountName = world.parameters.AccountName;
+    return Zenko.getAccount(siteOf(site) === Site.DR ? `${accountName}-replicated` : accountName);
+}
+
+// The shared helpers sign as the current identity
+function useSiteIdentity(world: Zenko, site: string) {
+    world.useIdentity(siteAccount(world, site));
 }
 
 async function headObjectOnSite(world: Zenko, objectName: string, site: string) {
-    useSiteIdentity(site);
-    world.resetCommand();
-    world.addCommandParameter({ bucket: world.getSaved<string>('bucketName') });
-    world.addCommandParameter({ key: objectName });
-
-    return S3.headObject(world.getCommandParameters());
+    return settle(
+        world
+            .clientsOf(siteAccount(world, site))
+            .s3.send(new HeadObjectCommand({ Bucket: world.getSaved<string>('bucketName'), Key: objectName })),
+    );
 }
 
-function throwUnlessMissing(res: { err?: string | null }, objectName: string) {
-    if (res.err && !res.err.includes('NotFound')) {
-        throw new Error(`HeadObject error for "${objectName}": ${res.err}`);
+function throwUnlessMissing(res: ApiResult, objectName: string) {
+    if (res.error && res.error.name !== 'NotFound') {
+        throw new Error(`HeadObject error for "${objectName}": ${res.error.name}: ${res.error.message}`);
     }
 }
 
@@ -178,8 +188,7 @@ async function waitForPhase(
 
 const installTimeout = 360000;
 Given('a DR installed', { timeout: installTimeout + 2000 }, async function (this: Zenko) {
-    Identity.useIdentity(IdentityEnum.ACCOUNT, Zenko.sites['source'].accountName);
-    const credentials = Identity.getCurrentCredentials();
+    const { credentials } = Zenko.getAccount(this.parameters.AccountName);
     await this.kubernetesClient.replaceSecret('default', 'drctl-s3-creds', {
         accessKey: credentials.accessKeyId,
         secretAccessKey: credentials.secretAccessKey,
@@ -264,8 +273,7 @@ Then(
         storageClass: string,
         site: string,
     ) {
-        this.resetCommand();
-        useSiteIdentity(site);
+        useSiteIdentity(this, site);
         try {
             await verifyObjectLocation.call(this, objName, objectTransitionStatus, storageClass);
             if (isVerb === 'not') {
@@ -284,16 +292,14 @@ When(
     'the DATA_ACCESSOR user tries to perform PutObject on {string} site',
     { timeout: 5 * 60 * 1000 },
     async function (this: Zenko, site: string) {
-        useSiteIdentity(site);
-        this.resetCommand();
-        this.addToSaved('accountName', Zenko.sites['source'].accountName);
+        this.addToSaved('accountName', this.parameters.AccountName);
 
         // At this point, the role may take some time to be propagated
         // so, tolerate up to 5m of retries
         let conditionOk = false;
         while (!conditionOk) {
             try {
-                await this.setupEntity(EntityType.DATA_ACCESSOR);
+                await this.setupEntity(EntityType.DATA_ACCESSOR, siteOf(site));
                 conditionOk = true;
             } catch (err) {
                 this.logger.error('Failed to setup entity', { err });
@@ -406,66 +412,56 @@ Then('the DR custom resources should be deleted', { timeout: 360000 }, async fun
     assert(!drSink);
 });
 
-Given('access keys for the replicated account', { timeout: 360000 }, async () => {
-    Identity.useIdentity(IdentityEnum.ADMIN, Zenko.sites['sink'].adminIdentityName);
+Given('access keys for the replicated account', { timeout: 360000 }, async function (this: Zenko) {
+    const sinkAdmin = Zenko.vaultAdmin(Site.DR);
     // The account is the one from the source cluster: it replaces the sink account
     // after the bootstrap phases
-    const targetAccount = Zenko.sites['source'].accountName;
+    const targetAccount = this.parameters.AccountName;
 
     let account;
     let remaining = constants.MAX_ACCOUNT_CHECK_RETRIES;
-    account = await SuperAdmin.getAccount({
-        accountName: targetAccount,
-    });
+    account = await sinkAdmin.getAccount(targetAccount);
     while (!account && remaining > 0) {
         await sleep(500);
-        account = await SuperAdmin.getAccount({
-            accountName: targetAccount,
-        });
+        account = await sinkAdmin.getAccount(targetAccount);
         remaining--;
     }
     assert(account);
 
-    const credentials = await SuperAdmin.generateAccountAccessKey({
-        accountName: targetAccount,
-    });
+    const credentials = await sinkAdmin.generateAccountAccessKey(targetAccount);
 
-    Identity.addIdentity(IdentityEnum.ACCOUNT, `${targetAccount}-replicated`, credentials, undefined, true);
+    Zenko.saveAccount(`${targetAccount}-replicated`, credentials, Site.DR);
 });
 
 When(
     'i restore object {string} for {int} days on {string} site',
     async function (this: Zenko, objectName: string, days: number, site: string) {
-        this.resetCommand();
-        useSiteIdentity(site);
+        useSiteIdentity(this, site);
         await restoreObject.call(this, objectName, days);
     },
 );
 
 Given('a {string} bucket on {string} site', async function (this: Zenko, versioning: string, site: string) {
-    useSiteIdentity(site);
+    useSiteIdentity(this, site);
     await createUniqueBucket(this, versioning);
 });
 
 When('i delete object {string} on {string} site', async function (this: Zenko, objectName: string, site: string) {
-    useSiteIdentity(site);
-    this.resetCommand();
-    this.addCommandParameter({ bucket: this.getSaved<string>('bucketName') });
-    this.addCommandParameter({ key: objectName });
-    const versionId = this.getLatestObjectVersion(objectName);
-    if (versionId) {
-        this.addCommandParameter({ versionId });
-    }
-    const result = await S3.deleteObject(this.getCommandParameters());
-    assert.ifError(result.err);
+    await this.clientsOf(siteAccount(this, site)).s3.send(
+        new DeleteObjectCommand({
+            Bucket: this.getSaved<string>('bucketName'),
+            Key: objectName,
+            VersionId: this.getLatestObjectVersion(objectName) || undefined,
+        }),
+    );
 });
 
 When(
     'i overwrite object {string} with {int} bytes on {string} site',
     async function (this: Zenko, objectName: string, sizeBytes: number, site: string) {
-        useSiteIdentity(site);
+        useSiteIdentity(this, site);
         const result = await putObject(this, objectName, undefined, sizeBytes);
-        assert.ifError(result?.stderr || result?.err);
+        assert.ifError(result.error);
     },
 );
 
@@ -483,7 +479,7 @@ Then(
             const res = await headObjectOnSite(this, objectName, site);
             throwUnlessMissing(res, objectName);
 
-            const exists = !res.err;
+            const exists = !res.error;
             if (exists === shouldExist) {
                 return;
             }
@@ -509,11 +505,8 @@ Then(
         while (Date.now() - start < timeout) {
             const res = await headObjectOnSite(this, objectName, site);
             throwUnlessMissing(res, objectName);
-            if (!res.err) {
-                assert(res.stdout);
-                const parsed = safeJsonParse<{ ETag: string | undefined }>(res.stdout);
-                assert(parsed.ok);
-                seen = parsed.result?.ETag;
+            if (!res.error) {
+                seen = res.data?.ETag;
                 if (seen?.replace(/"/g, '') === expected.replace(/"/g, '')) {
                     return;
                 }
