@@ -51,7 +51,7 @@ kaf: # CLI Kafka client all-in-one
 kafka:
   sourceRegistry: ghcr.io/scality/zenko
   image: kafka
-  tag: 2.13-3.9.1
+  tag: 2.13-3.9.2
   envsubst: KAFKA_TAG
 kafka-cleaner:
   sourceRegistry: ghcr.io/scality
@@ -62,7 +62,7 @@ kafka-cleaner:
 kafka-connect:
   sourceRegistry: ghcr.io/scality/zenko
   image: kafka-connect
-  tag: 2.13-3.9.1-1.16.0
+  tag: 2.13-3.9.2-1.16.0
   envsubst: KAFKA_CONNECT_TAG
 kafka-cruise-control:
   sourceRegistry: ghcr.io/scality/zenko
@@ -141,5 +141,5 @@ zenko-operator:
 zookeeper:
   sourceRegistry: ghcr.io/scality/zenko
   image: zookeeper
-  tag: 3.9.6-0.2.15-adobe-20260924
+  tag: 3.9.7-0.2.15-adobe-20261118
   envsubst: ZOOKEEPER_TAG
