@@ -11,13 +11,13 @@ inputs:
     default: kind helm kubectl kustomize tilt
   kind-version:
     description: 'Version of kind to install'
-    default: v0.30.0
+    default: v0.33.0
   helm-version:
     description: 'Version of helm to install'
     default: v3.19.0
   kubectl-version:
     description: 'Version of kubectl to install'
-    default: v1.32.0
+    default: v1.34.13
   kustomize-version:
     description: 'Version of kustomize to install'
     default: v5.7.1
