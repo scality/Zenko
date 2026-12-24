@@ -63,6 +63,7 @@ public class DefaultTopicMapper implements TopicMapper {
   private Map<String, String> simplePairs;
   private List<Entry<Matcher, TopicNameTemplate>> regexPairs;
   @Nullable private String undecoratedWildcardTopicName;
+  @Nullable private String constantTopicName;
   private final Map<String, String> namespaceTopicCache;
 
   public DefaultTopicMapper() {
@@ -119,6 +120,10 @@ public class DefaultTopicMapper implements TopicMapper {
     if (undecoratedWildcardTopicName != null && undecoratedWildcardTopicName.isEmpty()) {
       undecoratedWildcardTopicName = null;
     }
+    constantTopicName =
+        simplePairs.isEmpty() && regexPairs.isEmpty() && undecoratedWildcardTopicName != null
+            ? decorateTopicName(undecoratedWildcardTopicName)
+            : null;
   }
 
   /**
@@ -136,6 +141,9 @@ public class DefaultTopicMapper implements TopicMapper {
     String dbName = getStringFromPath(DB_FIELD_PATH, changeStreamDocument);
     if (dbName.isEmpty()) {
       return "";
+    }
+    if (constantTopicName != null) {
+      return constantTopicName;
     }
     String collName = getStringFromPath(COLL_FIELD_PATH, changeStreamDocument);
     String namespace = namespace(dbName, collName);

@@ -254,6 +254,16 @@ final class StartedMongoSourceTaskTest {
           records.get(0).sourceOffset().get(MongoSourceTask.ID_FIELD));
     }
 
+    @Test
+    void wildcardOnlyTopicMapSkipsDocumentsWithoutDatabase() {
+      properties.put(MongoSourceConfig.TOPIC_NAMESPACE_MAP_CONFIG, "{\"*\": \"topic\"}");
+      List<SourceRecord> records = poll(changeStreamDocuments());
+
+      assertEquals(2, records.size());
+      assertEquals("topic", records.get(0).topic());
+      assertEquals("topic", records.get(1).topic());
+    }
+
     private List<BsonDocument> changeStreamDocuments() {
       List<BsonDocument> documents = new ArrayList<>();
       documents.add(

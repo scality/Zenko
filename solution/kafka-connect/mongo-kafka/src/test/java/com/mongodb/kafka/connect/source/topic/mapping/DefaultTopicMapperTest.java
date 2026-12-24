@@ -314,6 +314,67 @@ public class DefaultTopicMapperTest {
         () -> assertThrows(ConfigException.class, () -> createMapper("{'/[invalid': 'topicOne'}")));
   }
 
+  @Test
+  @DisplayName("test constant topic for a wildcard only map")
+  void testConstantTopic() {
+    TestTopicMapper constant = mapper(TOPIC_NAMESPACE_MAP_CONFIG, "{'*': 'topicOne'}");
+    TestTopicMapper decorated =
+        mapper(
+            TOPIC_NAMESPACE_MAP_CONFIG,
+            "{'*': 'topicOne', 'myDb': '', 'myDb.myColl': '', '/my.*': ''}",
+            TOPIC_PREFIX_CONFIG,
+            PREFIX,
+            TOPIC_SUFFIX_CONFIG,
+            SUFFIX,
+            TOPIC_SEPARATOR_CONFIG,
+            "-");
+    assertAll(
+        () -> assertEquals("topicOne", constant.getTopic("myDb.myColl")),
+        () -> assertEquals("topicOne", constant.getTopic("myDb")),
+        () -> assertEquals("topicOne", constant.getTopic("otherDb.otherColl")),
+        () -> assertEquals("prefix-topicOne-suffix", decorated.getTopic("myDb.myColl")),
+        () -> assertEquals("prefix-topicOne-suffix", decorated.getTopic("myDb")),
+        () -> assertEquals("prefix-topicOne-suffix", decorated.getTopic("otherDb.otherColl")));
+  }
+
+  @Test
+  @DisplayName("test constant topic is not used for documents without a database name")
+  void testConstantTopicWithoutDatabase() {
+    DefaultTopicMapper constant = mapper(TOPIC_NAMESPACE_MAP_CONFIG, "{'*': 'topicOne'}").real();
+    assertAll(
+        () -> assertEquals("", constant.getTopic(new BsonDocument())),
+        () -> assertEquals("", constant.getTopic(BsonDocument.parse("{ns: {coll: 'myColl'}}"))),
+        () -> assertEquals("", constant.getTopic(BsonDocument.parse("{ns: {db: ''}}"))),
+        () -> assertEquals("", constant.getTopic(BsonDocument.parse("{ns: {db: 1}}"))));
+  }
+
+  @Test
+  @DisplayName("test maps with other entries than the wildcard still use the namespace")
+  void testNotConstantTopic() {
+    TestTopicMapper simple =
+        mapper(TOPIC_NAMESPACE_MAP_CONFIG, "{'*': 'topicOne', 'myDb': 'topicTwo'}");
+    TestTopicMapper regex =
+        mapper(TOPIC_NAMESPACE_MAP_CONFIG, "{'*': 'topicOne', '/my.*': 'topicTwo'}");
+    TestTopicMapper emptyWildcard = mapper(TOPIC_NAMESPACE_MAP_CONFIG, "{'*': ''}");
+    TestTopicMapper noMap = mapper();
+    assertAll(
+        () -> assertEquals("topicTwo.myColl", simple.getTopic("myDb.myColl")),
+        () -> assertEquals("topicOne", simple.getTopic("otherDb.otherColl")),
+        () -> assertEquals("topicTwo", regex.getTopic("myDb.myColl")),
+        () -> assertEquals("topicOne", regex.getTopic("otherDb.otherColl")),
+        () -> assertEquals("myDb.myColl", emptyWildcard.getTopic("myDb.myColl")),
+        () -> assertEquals("myDb.myColl", noMap.getTopic("myDb.myColl")),
+        () -> assertEquals("", noMap.real().getTopic(new BsonDocument())));
+  }
+
+  private static TestTopicMapper mapper(final String... configProperties) {
+    Map<String, String> configPropertiesMap = new HashMap<>();
+    for (int i = 0; i < configProperties.length; i += 2) {
+      configPropertiesMap.put(configProperties[i], configProperties[i + 1]);
+    }
+    return new TestTopicMapper(createMapper(createSourceConfig(configPropertiesMap)));
+  }
+
   private static DefaultTopicMapper createMapper(final MongoSourceConfig config) {
     DefaultTopicMapper topicMapper = new DefaultTopicMapper();
     topicMapper.configure(config);
