@@ -40,6 +40,7 @@ import static com.mongodb.kafka.connect.source.producer.SchemaAndValueProducers.
 import static com.mongodb.kafka.connect.source.producer.SchemaAndValueProducers.createValueSchemaAndValueProvider;
 import static com.mongodb.kafka.connect.util.Assertions.assertNotNull;
 import static com.mongodb.kafka.connect.util.Assertions.assertTrue;
+import static com.mongodb.kafka.connect.util.ResumeTokenUtils.resumeTokenToJson;
 import static java.lang.String.format;
 import static java.util.Arrays.asList;
 import static java.util.Collections.singletonList;
@@ -213,7 +214,7 @@ final class StartedMongoSourceTask implements AutoCloseable {
     while (batchIterator.hasNext()) {
       BsonDocument changeStreamDocument = batchIterator.next();
       Map<String, String> sourceOffset = new HashMap<>();
-      sourceOffset.put(ID_FIELD, changeStreamDocument.getDocument(ID_FIELD).toJson());
+      sourceOffset.put(ID_FIELD, resumeTokenToJson(changeStreamDocument.getDocument(ID_FIELD)));
       if (isCopying) {
         sourceOffset.put(COPY_KEY, "true");
       }

@@ -26,6 +26,7 @@ import org.bson.BsonTimestamp;
 import org.bson.BsonValue;
 
 public final class ResumeTokenUtils {
+  private static final String DATA_FIELD = "_data";
 
   private ResumeTokenUtils() {
     // utils class
@@ -80,6 +81,37 @@ public final class ResumeTokenUtils {
 
     long timestampAsLong = byteBuffer.asLongBuffer().get();
     return new BsonTimestamp(timestampAsLong);
+  }
+
+  /**
+   * Returns the same string as {@code resumeToken.toJson()}, building it directly when the token
+   * has the usual shape: a single {@code _data} field holding a hex string, which needs no JSON
+   * escaping. Other tokens go through {@link BsonDocument#toJson()}.
+   *
+   * @param resumeToken a BsonDocument containing the resume token
+   * @return the relaxed extended JSON representation of the resume token
+   */
+  public static String resumeTokenToJson(final BsonDocument resumeToken) {
+    if (resumeToken.size() == 1) {
+      BsonValue data = resumeToken.get(DATA_FIELD);
+      if (data != null && data.isString()) {
+        String hex = data.asString().getValue();
+        if (isHex(hex)) {
+          return "{\"" + DATA_FIELD + "\": \"" + hex + "\"}";
+        }
+      }
+    }
+    return resumeToken.toJson();
+  }
+
+  private static boolean isHex(final String s) {
+    for (int i = 0; i < s.length(); i++) {
+      char c = s.charAt(i);
+      if (!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'F') || (c >= 'a' && c <= 'f'))) {
+        return false;
+      }
+    }
+    return true;
   }
 
   public static byte[] parseHex(final String hexString) {
