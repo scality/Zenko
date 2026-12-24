@@ -252,12 +252,14 @@ java {
  * Generated files
  */
 val gitVersion: String by lazy {
-    val describeStdOut = ByteArrayOutputStream()
-    exec {
-        commandLine = listOf("git", "describe", "--tags", "--always", "--dirty")
-        standardOutput = describeStdOut
+    findProperty("connectorVersion") as String? ?: run {
+        val describeStdOut = ByteArrayOutputStream()
+        exec {
+            commandLine = listOf("git", "describe", "--tags", "--always", "--dirty")
+            standardOutput = describeStdOut
+        }
+        describeStdOut.toString().substring(1).trim()
     }
-    describeStdOut.toString().substring(1).trim()
 }
 
 val gitDiffNameOnly: String by lazy {
