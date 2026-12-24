@@ -17,6 +17,7 @@ package com.mongodb.kafka.connect.source;
 
 import static java.util.Collections.emptyMap;
 import static java.util.Collections.singletonMap;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -25,10 +26,12 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.apache.kafka.connect.source.SourceRecord;
 import org.apache.kafka.connect.source.SourceTaskContext;
 import org.apache.kafka.connect.storage.OffsetStorageReader;
 import org.junit.jupiter.api.AfterEach;
@@ -37,9 +40,14 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
+import org.bson.BsonDocument;
 import org.bson.BsonTimestamp;
 import org.bson.Document;
+import org.bson.RawBsonDocument;
+import org.bson.codecs.BsonDocumentCodec;
 
+import com.mongodb.ServerAddress;
+import com.mongodb.ServerCursor;
 import com.mongodb.client.ChangeStreamIterable;
 import com.mongodb.client.MongoChangeStreamCursor;
 import com.mongodb.client.MongoClient;
@@ -217,6 +225,86 @@ final class StartedMongoSourceTaskTest {
               () -> context, cfg, client, null, new JmxStatisticsManager(false, "unknown"));
       startedTask.poll();
       return startedTask;
+    }
+  }
+
+  @Nested
+  final class RecordsTest {
+    private final Map<String, String> properties = new HashMap<>();
+
+    @BeforeEach
+    void setUp() {
+      properties.clear();
+      properties.put(MongoSourceConfig.DATABASE_CONFIG, "db");
+    }
+
+    @Test
+    void sourceOffsetsAreTheResumeTokensAsJson() {
+      List<BsonDocument> documents = changeStreamDocuments();
+      List<SourceRecord> records = poll(documents);
+
+      assertEquals(2, records.size());
+      for (int i = 0; i < records.size(); i++) {
+        assertEquals(
+            documents.get(i).getDocument(MongoSourceTask.ID_FIELD).toJson(),
+            records.get(i).sourceOffset().get(MongoSourceTask.ID_FIELD));
+      }
+      assertEquals(
+          "{\"_data\": \"8264A1B2C3000000012B0229296E04\"}",
+          records.get(0).sourceOffset().get(MongoSourceTask.ID_FIELD));
+    }
+
+    private List<BsonDocument> changeStreamDocuments() {
+      List<BsonDocument> documents = new ArrayList<>();
+      documents.add(
+          changeStreamDocument(
+              "{_id: {_data: '8264A1B2C3000000012B0229296E04'}, operationType: 'insert', "
+                  + "fullDocument: {_id: 'obj-1', value: {key: 'obj-1'}}, "
+                  + "ns: {db: 'db', coll: 'bucket-1'}, documentKey: {_id: 'obj-1'}, key: 'obj-1'}"));
+      documents.add(
+          changeStreamDocument(
+              "{_id: {_data: '8264A1B2C3000000022B0229296E04', "
+                  + "_typeBits: {$binary: 'QA==', $type: '00'}}, operationType: 'update', "
+                  + "ns: {db: 'db', coll: 'bucket-2'}, documentKey: {_id: 'obj-2'}}"));
+      documents.add(
+          changeStreamDocument(
+              "{_id: {_data: '8264A1B2C3000000032B0229296E04'}, operationType: 'invalidate'}"));
+      return documents;
+    }
+
+    private BsonDocument changeStreamDocument(final String json) {
+      return new RawBsonDocument(BsonDocument.parse(json), new BsonDocumentCodec());
+    }
+
+    private List<SourceRecord> poll(final List<BsonDocument> changeStreamDocuments) {
+      MongoSourceConfig cfg = new MongoSourceConfig(properties);
+      SourceTaskContext context = mock(SourceTaskContext.class);
+      OffsetStorageReader offsetStorageReader = mock(OffsetStorageReader.class);
+      when(offsetStorageReader.offset(any())).thenReturn(emptyMap());
+      when(context.offsetStorageReader()).thenReturn(offsetStorageReader);
+      MongoChangeStreamCursor<BsonDocument> cursor = cast(mock(MongoChangeStreamCursor.class));
+      when(cursor.getServerCursor()).thenReturn(new ServerCursor(1L, new ServerAddress()));
+      when(cursor.available()).thenReturn(1);
+      List<BsonDocument> rest =
+          new ArrayList<>(changeStreamDocuments.subList(1, changeStreamDocuments.size()));
+      rest.add(null);
+      when(cursor.tryNext())
+          .thenReturn(changeStreamDocuments.get(0), rest.toArray(new BsonDocument[0]));
+      ChangeStreamIterable<?> changeStreamIterable = cast(mock(ChangeStreamIterable.class));
+      when(changeStreamIterable.withDocumentClass(any())).thenReturn(cast(changeStreamIterable));
+      when(changeStreamIterable.cursor()).thenReturn(cast(cursor));
+      MongoClient client = mock(MongoClient.class);
+      when(client.getDatabase(any()))
+          .thenReturn(cast(mock(com.mongodb.client.MongoDatabase.class)));
+      when(client.getDatabase(any()).watch()).thenReturn(cast(changeStreamIterable));
+      StartedMongoSourceTask task =
+          new StartedMongoSourceTask(
+              () -> context, cfg, client, null, new JmxStatisticsManager(false, "unknown"));
+      try {
+        return task.poll();
+      } finally {
+        task.close();
+      }
     }
   }
 

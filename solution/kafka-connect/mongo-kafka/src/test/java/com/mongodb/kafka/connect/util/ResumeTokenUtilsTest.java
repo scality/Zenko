@@ -17,8 +17,12 @@
 package com.mongodb.kafka.connect.util;
 
 import static com.mongodb.kafka.connect.util.ResumeTokenUtils.getResponseOffsetSecs;
+import static com.mongodb.kafka.connect.util.ResumeTokenUtils.resumeTokenToJson;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import java.util.Arrays;
+import java.util.List;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -27,6 +31,8 @@ import org.bson.BsonBinary;
 import org.bson.BsonBoolean;
 import org.bson.BsonDocument;
 import org.bson.BsonString;
+import org.bson.RawBsonDocument;
+import org.bson.codecs.BsonDocumentCodec;
 
 public class ResumeTokenUtilsTest {
 
@@ -76,5 +82,44 @@ public class ResumeTokenUtilsTest {
 
     token.put("_data", new BsonString("000000000000000000000000000000"));
     assertThrows(IllegalArgumentException.class, () -> getResponseOffsetSecs(doc));
+  }
+
+  @Test
+  @DisplayName("Should serialize resume tokens exactly like toJson")
+  void testResumeTokenToJson() {
+    List<BsonDocument> tokens =
+        Arrays.asList(
+            BsonDocument.parse(
+                "{_data: '82694A5C1E000000022B042C0100296E5A1004A2D2C7A1B2E64F2C9C0C77A1B3E1C9A0"
+                    + "463C6F7065726174696F6E54797065003C696E736572740046646F63756D656E744B6579"
+                    + "00463C5F6964003C6F626A2D3132333435000004'}"),
+            BsonDocument.parse("{_data: '8262ec3e2f000000022b0229296e04'}"),
+            BsonDocument.parse("{_data: ''}"),
+            BsonDocument.parse("{_data: '8262EC3E2F00\"0000'}"),
+            BsonDocument.parse("{_data: '8262EC3E2F00\\\\0000'}"),
+            BsonDocument.parse("{_data: '8262EC3E2F00\\u00000000'}"),
+            BsonDocument.parse("{_data: '8262EC3E2F00\\u00e90000'}"),
+            BsonDocument.parse("{_data: '8262EC3E2F00 0000'}"),
+            BsonDocument.parse(
+                "{_data: '8262EC3E2F000000', _typeBits: {$binary: 'QA==', $type: '00'}}"),
+            BsonDocument.parse(
+                "{_typeBits: {$binary: 'QA==', $type: '00'}, _data: '8262EC3E2F000000'}"),
+            BsonDocument.parse("{_data: {$binary: 'gmLsPi8AAAACKwIpKW4E', $type: '00'}}"),
+            BsonDocument.parse("{_data: 1}"),
+            BsonDocument.parse("{data: '8262EC3E2F000000'}"),
+            new BsonDocument());
+
+    for (BsonDocument token : tokens) {
+      RawBsonDocument rawToken = new RawBsonDocument(token, new BsonDocumentCodec());
+      assertEquals(token.toJson(), resumeTokenToJson(token));
+      assertEquals(rawToken.toJson(), resumeTokenToJson(rawToken));
+      assertEquals(token.toJson(), rawToken.toJson());
+    }
+    assertEquals(
+        "{\"_data\": \"8262EC3E2F000000022B0229296E04\"}",
+        resumeTokenToJson(
+            new RawBsonDocument(
+                BsonDocument.parse("{_data: '8262EC3E2F000000022B0229296E04'}"),
+                new BsonDocumentCodec())));
   }
 }
