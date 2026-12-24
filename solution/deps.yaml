@@ -62,7 +62,7 @@ kafka-cleaner:
 kafka-connect:
   sourceRegistry: ghcr.io/scality/zenko
   image: kafka-connect
-  tag: 2.13-3.9.2-1.16.0
+  tag: 2.13-3.9.2-3.2.0
   envsubst: KAFKA_CONNECT_TAG
 kafka-cruise-control:
   sourceRegistry: ghcr.io/scality/zenko
@@ -80,7 +80,7 @@ logrotate:
   tag: 3.22.0
   envsubst: LOGROTATE_TAG
 mongodb-connector:
-  tag: 1.16.0
+  tag: 3.2.0
   envsubst: MONGODB_CONNECTOR_TAG
 pensieve-api:
   sourceRegistry: ghcr.io/scality
