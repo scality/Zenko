@@ -55,6 +55,7 @@ import com.mongodb.client.model.changestream.FullDocumentBeforeChange;
 
 import com.mongodb.kafka.connect.source.MongoSourceConfig.StartupConfig.StartupMode;
 import com.mongodb.kafka.connect.source.statistics.JmxStatisticsManager;
+import com.mongodb.kafka.connect.source.topic.mapping.ConstantTopicMapper;
 
 final class StartedMongoSourceTaskTest {
   @Nested
@@ -252,6 +253,18 @@ final class StartedMongoSourceTaskTest {
       assertEquals(
           "{\"_data\": \"8264A1B2C3000000012B0229296E04\"}",
           records.get(0).sourceOffset().get(MongoSourceTask.ID_FIELD));
+    }
+
+    @Test
+    void constantTopicMapperDropsDocumentsWithoutNamespace() {
+      properties.put(MongoSourceConfig.TOPIC_MAPPER_CONFIG, ConstantTopicMapper.class.getName());
+      properties.put(MongoSourceConfig.TOPIC_NAMESPACE_MAP_CONFIG, "{\"*\": \"topic\"}");
+      List<SourceRecord> records = poll(changeStreamDocuments());
+
+      assertEquals(2, records.size());
+      for (SourceRecord record : records) {
+        assertEquals("topic", record.topic());
+      }
     }
 
     private List<BsonDocument> changeStreamDocuments() {
