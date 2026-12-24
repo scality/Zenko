@@ -9,6 +9,7 @@ Key paths:
 - `solution/deps.yaml`, `solution-base/deps.yaml` — image/registry/tag manifests for every Zenko component
 - `solution/zenkoversion.yaml` — `ZenkoVersion` CR template (dashboards, policies, feature flags, capabilities, location types)
 - `solution/kafka/Dockerfile`, `solution/kafka-connect/Dockerfile` — Scality Kafka + Kafka Connect images
+- `solution/kafka-connect/mongo-kafka/` — MongoDB Kafka connector built into the Kafka Connect image, vendored from `mongodb/mongo-kafka` via `git subtree`
 - `solution-base/mongodb/` — MongoDB Helm chart, vendored from `bitnami/charts` via `git subtree`
 - `solution-base/images/` — Scality-built MongoDB images (`mongodb-sharded`, `mongodb-exporter`, `os-shell`), vendored from `bitnami/containers` via `git subtree`
 - `tests/functional/ctst/` — TypeScript Cucumber end-to-end tests
@@ -29,6 +30,7 @@ When reviewing a PR, analyze changes against the following. Post inline comments
 | **Helm charts & K8s manifests** (`solution-base/mongodb/charts/`, `monitoring/`) | Resource requests/limits set, label selectors match, no hard-coded namespaces, `securityContext` present, ServiceAccount scoping minimal. Any breaking chart-value renames documented in an upgrade note. |
 | **Chart upgrade path** (`solution-base/mongodb/charts/`, `Makefile`, `how_to_upgrade.md`) | Changes under the vendored chart prefix arrive as a `git subtree` merge (squashed) plus discrete local-modification commits, not as ad-hoc edits to the tree. |
 | **Image vendoring path** (`solution-base/images/`) | Changes under a vendored image prefix arrive as a `make -C solution-base/images vendor-sync` subtree merge plus discrete local-modification commits, not as ad-hoc edits. Every `BITNAMI_<image>_REF` in `solution-base/images/Makefile` must pin a full upstream commit SHA — never a branch, tag, or `main`. |
+| **Connector vendoring path** (`solution/kafka-connect/mongo-kafka/`) | Changes arrive as a squashed `git subtree merge` of an upstream `mongodb/mongo-kafka` release commit plus discrete local-modification commits, not as ad-hoc edits. `mongodb-connector.tag` in `solution/deps.yaml` matches the vendored `version`. |
 | **TypeScript tests** (`tests/functional/ctst/`, `tests/workflows/`) | Proper `async`/`await`, no swallowed promise rejections, Cucumber step definitions register correctly, no accidental `.only` / `.skip`, correct use of World context in ctst. |
 | **Python tests** (`tests/zenko_tests/`) | No bare `except:`, specific exception types, consistency with existing style, `requirements.txt` kept in sync. |
 | **CI workflows** (`.github/workflows/`) | Actions pinned (tag or SHA), secrets not echoed to logs, `permissions:` block scoped minimally, reusable-workflow inputs/secrets wired correctly, runner labels valid for Scality infra. |
