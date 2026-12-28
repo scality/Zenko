@@ -350,6 +350,7 @@ test.each([
                 })
                 .reply({ status: 200, data: {
                     id: 123,
+                    draft: false,
                     upload_url: 'http://uploads.github.com/repos/scality/Zenko/releases/456/assets{?name,label}',
                     html_url: 'http://github.com/repos/scality/Zenko/releases/456',
                 }}),
