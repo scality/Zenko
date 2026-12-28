@@ -52,7 +52,7 @@ repositories {
 }
 
 extra.apply {
-    set("mongodbDriverVersion", "[5.17,5.17.99]")
+    set("mongodbDriverVersion", "5.17.0")
     set("kafkaVersion", "3.9.2")
     set("avroVersion", "1.12.1")
 }
