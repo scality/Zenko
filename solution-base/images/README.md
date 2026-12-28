@@ -61,9 +61,9 @@ Notes:
   used. To pick a new one, list the release commits for the image's prefix with
   `gh api "repos/bitnami/containers/commits?path=bitnami/<image>/<path>"` and
   check the prefix still exists at that commit.
-- `mongodb-sharded` cannot be bumped: upstream deleted
-  `bitnami/mongodb-sharded/8.0/debian-12`, so it stays pinned to the last commit
-  that still contains it.
+- Upstream keeps only the latest MongoDB baselines under `bitnami/mongodb-sharded/`.
+  When moving to a new baseline, update `BITNAMI_mongodb_sharded_PATH` along with
+  the ref.
 - You need push access to `origin`, and a clean working tree.
 
 After each upstream merge, make explicit local commits for Zenko-specific
