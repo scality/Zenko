@@ -3,7 +3,7 @@
 
 services:
   mongodb-sharded:
-    image: docker.io/bitnami/mongodb-sharded:8.0
+    image: docker.io/bitnami/mongodb-sharded:9.0
     environment:
       - MONGODB_ADVERTISED_HOSTNAME=mongodb-sharded
       - MONGODB_SHARDING_MODE=mongos
@@ -15,7 +15,7 @@ services:
       - "27017:27017"
 
   mongodb-shard0:
-    image: docker.io/bitnami/mongodb-sharded:8.0
+    image: docker.io/bitnami/mongodb-sharded:9.0
     environment:
       - MONGODB_ADVERTISED_HOSTNAME=mongodb-shard0
       - MONGODB_SHARDING_MODE=shardsvr
@@ -28,7 +28,7 @@ services:
       - 'shard0_data:/bitnami'
 
   mongodb-cfg:
-    image: docker.io/bitnami/mongodb-sharded:8.0
+    image: docker.io/bitnami/mongodb-sharded:9.0
     environment:
       - MONGODB_ADVERTISED_HOSTNAME=mongodb-cfg
       - MONGODB_SHARDING_MODE=configsvr
