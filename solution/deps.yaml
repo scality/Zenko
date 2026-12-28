@@ -21,7 +21,7 @@ cloudserver:
 drctl:
   sourceRegistry: ghcr.io/scality
   image: zenko-drctl
-  tag: v1.1.0-preview.4
+  tag: 5f4cb292254a50b6718440f10cc411e239a3473d
   envsubst: DRCTL_TAG
   toolName: zenko-drctl
 fubectl:
