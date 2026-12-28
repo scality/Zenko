@@ -3,8 +3,8 @@ BITNAMI_REPO := https://github.com/bitnami/containers.git
 
 IMAGES := mongodb-sharded mongodb-exporter os-shell
 
-BITNAMI_mongodb_sharded_PATH := 8.0/debian-12
-BITNAMI_mongodb_sharded_REF := 657585595c550d4dc107a4e6cd3a598a9d284eec
+BITNAMI_mongodb_sharded_PATH := 9.0/debian-12
+BITNAMI_mongodb_sharded_REF := 1c2ef0d3fec2992ab7f47280ccd14e4040a9dc9a
 
 BITNAMI_mongodb_exporter_PATH := 0/debian-12
 BITNAMI_mongodb_exporter_REF := 3af1e651db624f9938f407de85387bc7fe721d49

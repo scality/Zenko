@@ -5163,7 +5163,7 @@
               }
             ]
           },
-          "unit": "ops"
+          "unit": "threads"
         },
         "overrides": []
       },
@@ -5175,232 +5175,6 @@
       },
       "hideTimeOverride": false,
       "id": 53,
-      "links": [],
-      "maxDataPoints": 100,
-      "options": {
-        "legend": {
-          "calcs": [
-            "mean",
-            "max",
-            "min"
-          ],
-          "displayMode": "table",
-          "placement": "right"
-        },
-        "tooltip": {
-          "mode": "single",
-          "sort": "none"
-        }
-      },
-      "targets": [
-        {
-          "datasource": null,
-          "expr": "rate(mongodb_ss_wt_cache_eviction_worker_thread_created{namespace=\"${namespace}\", job=~\"${namespace}/${jobs}\"}[$__rate_interval])",
-          "format": "time_series",
-          "hide": false,
-          "instant": false,
-          "interval": "",
-          "intervalFactor": 1,
-          "legendFormat": "{{pod}}",
-          "metric": "",
-          "query": "rate(mongodb_ss_wt_cache_eviction_worker_thread_created{namespace=\"${namespace}\", job=~\"${namespace}/${jobs}\"}[$__rate_interval])",
-          "refId": "",
-          "step": 10,
-          "target": ""
-        }
-      ],
-      "title": "Eviction thread created",
-      "transformations": [],
-      "transparent": false,
-      "type": "timeseries"
-    },
-    {
-      "datasource": "${DS_PROMETHEUS}",
-      "editable": true,
-      "error": false,
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "axisLabel": "",
-            "axisPlacement": "auto",
-            "axisSoftMax": null,
-            "axisSoftMin": null,
-            "barAlignment": 0,
-            "drawStyle": "line",
-            "fillOpacity": 20,
-            "gradientMode": "none",
-            "hideFrom": {
-              "legend": false,
-              "tooltip": false,
-              "viz": false
-            },
-            "lineInterpolation": "linear",
-            "lineWidth": 1,
-            "pointSize": 5,
-            "scaleDistribution": {
-              "log": 2,
-              "type": "linear"
-            },
-            "showPoints": "auto",
-            "spanNulls": false,
-            "stacking": {},
-            "thresholdsStyle": {
-              "mode": "off"
-            }
-          },
-          "decimals": null,
-          "mappings": [],
-          "max": null,
-          "min": null,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "index": 0,
-                "line": true,
-                "op": "gt",
-                "value": "null",
-                "yaxis": "left"
-              },
-              {
-                "color": "red",
-                "index": 1,
-                "line": true,
-                "op": "gt",
-                "value": 80.0,
-                "yaxis": "left"
-              }
-            ]
-          },
-          "unit": "ops"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 128
-      },
-      "hideTimeOverride": false,
-      "id": 54,
-      "links": [],
-      "maxDataPoints": 100,
-      "options": {
-        "legend": {
-          "calcs": [
-            "mean",
-            "max",
-            "min"
-          ],
-          "displayMode": "table",
-          "placement": "right"
-        },
-        "tooltip": {
-          "mode": "single",
-          "sort": "none"
-        }
-      },
-      "targets": [
-        {
-          "datasource": null,
-          "expr": "rate(mongodb_ss_wt_cache_eviction_worker_thread_removed{namespace=\"${namespace}\", job=~\"${namespace}/${jobs}\"}[$__rate_interval])",
-          "format": "time_series",
-          "hide": false,
-          "instant": false,
-          "interval": "",
-          "intervalFactor": 1,
-          "legendFormat": "{{pod}}",
-          "metric": "",
-          "query": "rate(mongodb_ss_wt_cache_eviction_worker_thread_removed{namespace=\"${namespace}\", job=~\"${namespace}/${jobs}\"}[$__rate_interval])",
-          "refId": "",
-          "step": 10,
-          "target": ""
-        }
-      ],
-      "title": "Eviction threads removed",
-      "transformations": [],
-      "transparent": false,
-      "type": "timeseries"
-    },
-    {
-      "datasource": "${DS_PROMETHEUS}",
-      "editable": true,
-      "error": false,
-      "fieldConfig": {
-        "defaults": {
-          "color": {
-            "mode": "palette-classic"
-          },
-          "custom": {
-            "axisLabel": "",
-            "axisPlacement": "auto",
-            "axisSoftMax": null,
-            "axisSoftMin": null,
-            "barAlignment": 0,
-            "drawStyle": "line",
-            "fillOpacity": 20,
-            "gradientMode": "none",
-            "hideFrom": {
-              "legend": false,
-              "tooltip": false,
-              "viz": false
-            },
-            "lineInterpolation": "linear",
-            "lineWidth": 1,
-            "pointSize": 5,
-            "scaleDistribution": {
-              "log": 2,
-              "type": "linear"
-            },
-            "showPoints": "auto",
-            "spanNulls": false,
-            "stacking": {},
-            "thresholdsStyle": {
-              "mode": "off"
-            }
-          },
-          "decimals": null,
-          "mappings": [],
-          "max": null,
-          "min": null,
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "color": "green",
-                "index": 0,
-                "line": true,
-                "op": "gt",
-                "value": "null",
-                "yaxis": "left"
-              },
-              {
-                "color": "red",
-                "index": 1,
-                "line": true,
-                "op": "gt",
-                "value": 80.0,
-                "yaxis": "left"
-              }
-            ]
-          },
-          "unit": "threads"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 136
-      },
-      "hideTimeOverride": false,
-      "id": 55,
       "links": [],
       "maxDataPoints": 100,
       "options": {
@@ -5511,10 +5285,10 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 136
+        "y": 128
       },
       "hideTimeOverride": false,
-      "id": 56,
+      "id": 54,
       "links": [],
       "maxDataPoints": 100,
       "options": {
@@ -5624,10 +5398,10 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 144
+        "y": 136
       },
       "hideTimeOverride": false,
-      "id": 57,
+      "id": 55,
       "links": [],
       "maxDataPoints": 100,
       "options": {
@@ -5737,10 +5511,10 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 144
+        "y": 136
       },
       "hideTimeOverride": false,
-      "id": 58,
+      "id": 56,
       "links": [],
       "maxDataPoints": 100,
       "options": {
@@ -5850,10 +5624,10 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 152
+        "y": 144
       },
       "hideTimeOverride": false,
-      "id": 59,
+      "id": 57,
       "links": [],
       "maxDataPoints": 100,
       "options": {
@@ -5963,10 +5737,10 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 152
+        "y": 144
       },
       "hideTimeOverride": false,
-      "id": 60,
+      "id": 58,
       "links": [],
       "maxDataPoints": 100,
       "options": {
@@ -6091,10 +5865,10 @@
         "h": 11,
         "w": 12,
         "x": 0,
-        "y": 160
+        "y": 152
       },
       "hideTimeOverride": false,
-      "id": 61,
+      "id": 59,
       "links": [],
       "maxDataPoints": 100,
       "options": {
@@ -6204,10 +5978,10 @@
         "h": 11,
         "w": 12,
         "x": 12,
-        "y": 160
+        "y": 152
       },
       "hideTimeOverride": false,
-      "id": 62,
+      "id": 60,
       "links": [],
       "maxDataPoints": 100,
       "options": {
@@ -6349,5 +6123,5 @@
   "timezone": "browser",
   "title": "MongoDB",
   "uid": null,
-  "version": 27
+  "version": 28
 }

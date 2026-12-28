@@ -365,18 +365,6 @@ class Metrics:
         namespace="${namespace}",
     ).with_defaults(JOB_FILTER)
 
-    SS_WT_CACHE_EVICTION_WORKER_THREAD_CREATED = metrics.CounterMetric(
-        "mongodb_ss_wt_cache_eviction_worker_thread_created",
-        "job",
-        namespace="${namespace}",
-    ).with_defaults(JOB_FILTER)
-
-    SS_WT_CACHE_EVICTION_WORKER_THREAD_REMOVED = metrics.CounterMetric(
-        "mongodb_ss_wt_cache_eviction_worker_thread_removed",
-        "job",
-        namespace="${namespace}",
-    ).with_defaults(JOB_FILTER)
-
     SS_WT_CACHE_EVICTION_WORKER_THREAD_ACTIVE = metrics.Metric(
         "mongodb_ss_wt_cache_eviction_worker_thread_active",
         "job",
@@ -1269,36 +1257,6 @@ disk_io_util = mongodb_timeseries(
 )
 
 # WiredTiger Panels
-eviction_thread_created = mongodb_timeseries(
-    "Eviction thread created",
-    [
-        Target(
-            expr="rate(" + Metrics.SS_WT_CACHE_EVICTION_WORKER_THREAD_CREATED() + ")",
-            legendFormat="{{pod}}",
-        )
-    ],
-    showPoints="auto",
-    unit=UNITS.OPS_PER_SEC,
-    legendDisplayMode="table",
-    legendPlacement="right",
-    legendValues=["mean", "max", "min"],
-)
-
-eviction_threads_removed = mongodb_timeseries(
-    "Eviction threads removed",
-    [
-        Target(
-            expr="rate(" + Metrics.SS_WT_CACHE_EVICTION_WORKER_THREAD_REMOVED() + ")",
-            legendFormat="{{pod}}",
-        )
-    ],
-    showPoints="auto",
-    unit=UNITS.OPS_PER_SEC,
-    legendDisplayMode="table",
-    legendPlacement="right",
-    legendValues=["mean", "max", "min"],
-)
-
 num_eviction_threads = mongodb_timeseries(
     "Number of active eviction threads",
     [
@@ -1638,13 +1596,6 @@ dashboard = (
                     8,
                 ),
                 RowPanel(title="Wiredtiger"),
-                layout.row(
-                    [
-                        eviction_thread_created,
-                        eviction_threads_removed,
-                    ],
-                    8,
-                ),
                 layout.row(
                     [
                         num_eviction_threads,

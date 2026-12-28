@@ -3,15 +3,15 @@
 
 FROM docker.io/bitnami/minideb:bookworm@sha256:c253a7c58eed55337bf344ed1a0318d734983efde5177afad32953e3ae2e04e7
 
-ARG DOWNLOADS_URL="downloads.bitnami.com/files/stacksmith"
+ARG DOWNLOADS_URL="https://downloads.bitnami.com/files/stacksmith"
 ARG TARGETARCH
 ARG MONGODB_VERSION
-ARG MONGODB_DATABASE_TOOLS_VERSION="100.13.0"
-ARG MONGODB_DATABASE_TOOLS_AMD64_SHA256="1c77ab3d8b177410af6e313164e459243bca70794e76c5ca1ad3fa324ae16f14"
-ARG MONGODB_DATABASE_TOOLS_ARM64_SHA256="bd404104d7239cc5e88d5ed326870bd851b2012eef92797bfad5c9aa254a364e"
+ARG MONGODB_DATABASE_TOOLS_VERSION="100.20.1"
+ARG MONGODB_DATABASE_TOOLS_AMD64_SHA256="8f25dcd1d769560fae1b5e724dc0c5eba54f2410dd293a9bab62be055507e521"
+ARG MONGODB_DATABASE_TOOLS_ARM64_SHA256="02e492384155af7d0623148668bc9eaf228529c32555e33d450b3ec18c8dcdd0"
 
 LABEL org.opencontainers.image.base.name="docker.io/bitnami/minideb:bookworm" \
-      org.opencontainers.image.created="2025-09-07T01:52:10Z" \
+      org.opencontainers.image.created="2026-11-30T21:35:01Z" \
       org.opencontainers.image.description="Application packaged by Broadcom, Inc." \
       org.opencontainers.image.documentation="https://github.com/bitnami/containers/tree/main/bitnami/mongodb-sharded/README.md" \
       org.opencontainers.image.source="https://github.com/bitnami/containers/tree/main/bitnami/mongodb-sharded" \
@@ -32,20 +32,20 @@ RUN --mount=type=secret,id=downloads_url,env=SECRET_DOWNLOADS_URL \
     DOWNLOADS_URL=${SECRET_DOWNLOADS_URL:-${DOWNLOADS_URL}} ; \
     mkdir -p /tmp/bitnami/pkg/cache/ ; cd /tmp/bitnami/pkg/cache/ || exit 1 ; \
     COMPONENTS=( \
-      "yq-4.47.1-3-linux-${OS_ARCH}-debian-12" \
-      "wait-for-port-1.0.10-1-linux-${OS_ARCH}-debian-12" \
-      "render-template-1.0.9-156-linux-${OS_ARCH}-debian-12" \
-      "mongodb-shell-2.5.7-0-linux-${OS_ARCH}-debian-12" \
+      "yq-4.54.3-1-linux-${OS_ARCH}-debian-12" \
+      "wait-for-port-1.0.11-6-linux-${OS_ARCH}-debian-12" \
+      "render-template-1.0.10-7-linux-${OS_ARCH}-debian-12" \
+      "mongodb-shell-2.14.3-0-linux-${OS_ARCH}-debian-12" \
     ) ; \
     for COMPONENT in "${COMPONENTS[@]}"; do \
       if [ ! -f "${COMPONENT}.tar.gz" ]; then \
-        curl -SsLf "https://${DOWNLOADS_URL}/${COMPONENT}.tar.gz" -O ; \
-        curl -SsLf "https://${DOWNLOADS_URL}/${COMPONENT}.tar.gz.sha256" -O ; \
+        curl -SsLf "${DOWNLOADS_URL}/${COMPONENT}.tar.gz" -O ; \
       fi ; \
-      sha256sum -c "${COMPONENT}.tar.gz.sha256" ; \
+      sha256sum -c "/opt/bitnami/checksums/${COMPONENT}.tar.gz.sha256" ; \
       tar -zxf "${COMPONENT}.tar.gz" -C /opt/bitnami --strip-components=2 --no-same-owner ; \
-      rm -rf "${COMPONENT}".tar.gz{,.sha256} ; \
+      rm -rf "${COMPONENT}".tar.gz ; \
     done ; \
+    rm -rf /opt/bitnami/checksums ; \
     # Download official MongoDB server binary from MongoDB Inc
     # Use debian12 build for amd64 (matches our minideb:bookworm base);
     # arm64 debian12 tarballs are not published, so use ubuntu2204 for arm64.
@@ -80,7 +80,7 @@ COPY rootfs /
 RUN /opt/bitnami/scripts/mongodb-sharded/postunpack.sh
 ENV APP_VERSION="${MONGODB_VERSION}" \
     BITNAMI_APP_NAME="mongodb-sharded" \
-    IMAGE_REVISION="1" \
+    IMAGE_REVISION="2" \
     PATH="/opt/bitnami/common/bin:/opt/bitnami/mongodb/bin:$PATH"
 
 EXPOSE 27017
