@@ -17,7 +17,7 @@ import { cleanS3Bucket } from './common';
 import { cleanAzureContainer, cleanZenkoLocation } from 'steps/azureArchive';
 import { displayDebuggingInformation, preparePRA } from 'steps/pra';
 import { cleanupAccount } from './utils';
-import { waitForZenkoToStabilize } from 'steps/utils/kubernetes';
+import { waitForDataServicesToStabilize, waitForZenkoToStabilize } from 'steps/utils/kubernetes';
 import { startDLQConsumer, stopDLQConsumer } from 'steps/utils/kafka';
 
 import 'cli-testing/hooks/Logger';
@@ -155,6 +155,7 @@ Before(
                 body: [{ op: 'add', path: '/spec/kms', value: { kmip: kmipValue } }],
             });
             await waitForZenkoToStabilize(this, true);
+            await waitForDataServicesToStabilize(this);
         });
     },
 );
