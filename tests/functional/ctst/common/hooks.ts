@@ -31,6 +31,7 @@ export const replicationLockTags = ['@Lockawsbackendreplicationctstfail'];
 const noParallelRun = atMostOnePicklePerTag([
     '@AfterAll',
     '@PRA',
+    '@PullReplication',
     '@ColdStorage',
     '@ServerSideEncryption',
     ...replicationLockTags,
@@ -72,11 +73,11 @@ Before(async function (this: Zenko, scenario: ITestCaseHookParameter) {
     await Zenko.init(this.parameters, this.logger);
 });
 
-Before({ tags: '@PRA' }, function () {
+Before({ tags: '@PRA or @PullReplication' }, function () {
     preparePRA(this as Zenko);
 });
 
-After({ tags: '@PRA' }, async function (this, results) {
+After({ tags: '@PRA or @PullReplication' }, async function (this, results) {
     if (results.result?.status === 'FAILED') {
         await displayDebuggingInformation(this as Zenko);
     }
