@@ -416,6 +416,80 @@ jobs:
           junit-paths: ${{ github.workspace }}/tests/functional/ctst/reports/*.xml
         if: always()
 
+  end2end-pull-replication:
+    needs: [build-kafka, build-mongodb]
+    runs-on: ubuntu-24.04-16core
+    env:
+      DEPLOY_CRR_LOCATIONS: 'false'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install dependencies
+        uses: ./.github/actions/install-end2end-dependencies
+      - name: Wait for Docker daemon to be ready
+        uses: ./.github/actions/wait-docker-ready
+      - name: Login to Registry
+        uses: docker/login-action@v4
+        with:
+          username: '${{ github.repository_owner }}'
+          password: '${{ github.token }}'
+          registry: ghcr.io
+      - name: Login to Docker Hub
+        uses: docker/login-action@v4
+        with:
+          username: '${{ secrets.DOCKERHUB_LOGIN }}'
+          password: '${{ secrets.DOCKERHUB_PASSWORD }}'
+      - name: Setup Node environment
+        id: setup-access
+        uses: ./.github/actions/setup-node-env
+        with:
+          app-id: ${{ vars.ACTIONS_APP_ID }}
+          private-key: ${{ secrets.ACTIONS_APP_PRIVATE_KEY }}
+          repositories: |
+            cli-testing
+            zenko-operator
+      - name: Deploy Zenko
+        uses: ./.github/actions/deploy
+        env:
+          GIT_ACCESS_TOKEN: ${{ steps.setup-access.outputs.token }}
+      - name: Prepare DR environment
+        run: bash prepare-pra.sh
+        working-directory: ./.github/scripts/end2end
+      - name: Deploy second Zenko
+        run: bash deploy-zenko.sh end2end-pra default './configs/zenko.yaml'
+        working-directory: ./.github/scripts/end2end
+      - name: Add Keycloak pra user and assign StorageManager role
+        shell: bash
+        run: bash keycloak-helper.sh add-user default end2end-pra
+        env:
+          OIDC_USERNAME: 'zenko-end2end-pra'
+          OIDC_EMAIL: 'e2e-pra@zenko.local'
+        working-directory: ./.github/scripts/end2end
+      - name: Configure E2E PRA test environment
+        run: bash configure-e2e.sh end2end-pra default
+        working-directory: ./.github/scripts/end2end
+        env:
+          OIDC_USERNAME: 'zenko-end2end-pra'
+      - name: Configure E2E CTST test environment
+        run: bash configure-e2e-ctst.sh
+        working-directory: ./.github/scripts/end2end
+      - name: Run CTST end to end tests
+        run: bash .github/scripts/end2end/run-e2e-ctst.sh "@PullReplication"
+      - name: Debug wait
+        uses: ./.github/actions/debug-wait
+        timeout-minutes: 60
+        if: failure() && runner.debug == '1'
+      - name: Archive and publish artifacts
+        uses: ./.github/actions/archive-artifacts
+        with:
+          user: ${{ secrets.ARTIFACTS_USER }}
+          password: ${{ secrets.ARTIFACTS_PASSWORD }}
+          trunk_token: ${{ secrets.TRUNK_TOKEN }}
+          junit-paths: ${{ github.workspace }}/tests/functional/ctst/reports/*.xml
+        if: always()
+
   end2end-2-shards-http:
     needs: [build-kafka, build-mongodb]
     runs-on:
@@ -600,7 +674,7 @@ jobs:
         run: bash configure-e2e-ctst.sh
         working-directory: ./.github/scripts/end2end
       - name: Run CTST end to end tests
-        run: bash .github/scripts/end2end/run-e2e-ctst.sh "@PreMerge and not @PRA"
+        run: bash .github/scripts/end2end/run-e2e-ctst.sh "@PreMerge and not @PRA and not @PullReplication"
         timeout-minutes: 190
       - name: Debug wait
         uses: ./.github/actions/debug-wait
@@ -663,6 +737,7 @@ jobs:
       - end2end-2-shards-http
       - end2end-sharded
       - end2end-pra
+      - end2end-pull-replication
       - ctst-end2end-sharded
     if: always() && needs.create-deployments.outputs.environment != ''
     steps:
@@ -720,6 +795,7 @@ jobs:
       - end2end-2-shards-http
       - end2end-sharded
       - end2end-pra
+      - end2end-pull-replication
       - ctst-end2end-sharded
     steps:
       - name: Upload final status
