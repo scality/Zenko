@@ -342,6 +342,7 @@ export async function waitForDataServicesToStabilize(world: Zenko, timeout = 15 
     const dataServices = ['connector-cloudserver-config', 'backbeat-config'];
 
     const appsClient = world.kubernetesClient.appsV1;
+    const coreClient = world.kubernetesClient.coreV1;
 
     world.logger.debug('Waiting for data services to stabilize', {
         namespace,
@@ -380,20 +381,33 @@ export async function waitForDataServicesToStabilize(world: Zenko, timeout = 15 
             const updatedReplicas = deploymentStatus.status?.updatedReplicas;
             const availableReplicas = deploymentStatus.status?.availableReplicas;
 
+            const labelSelector = Object.entries(deploymentStatus.spec?.selector.matchLabels ?? {})
+                .map(([key, value]) => `${key}=${value}`)
+                .join(',');
+            const pods = await coreClient.listNamespacedPod({ namespace, labelSelector });
+            const terminatingPods = pods.items.filter(pod => pod.metadata?.deletionTimestamp).length;
+
             world.logger.debug('Checking deployment status', {
                 deployment: deploymentName,
                 replicas,
                 readyReplicas,
                 updatedReplicas,
                 availableReplicas,
+                terminatingPods,
             });
 
-            if (replicas !== readyReplicas || replicas !== updatedReplicas || replicas !== availableReplicas) {
+            if (
+                replicas !== readyReplicas ||
+                replicas !== updatedReplicas ||
+                replicas !== availableReplicas ||
+                terminatingPods > 0
+            ) {
                 allRunning = false;
                 world.logger.debug('Waiting for data service to stabilize', {
                     deployment: deploymentName,
                     replicas,
                     readyReplicas,
+                    terminatingPods,
                 });
             }
         }
