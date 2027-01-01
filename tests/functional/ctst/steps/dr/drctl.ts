@@ -4,7 +4,7 @@ import { exec } from 'child_process';
 import Zenko from 'world/Zenko';
 import { paramToCli } from 'common/utils';
 
-type InstallConfig = {
+export type InstallConfig = {
     sourceZenkoDrInstance?: string;
     sourceKafkaReplicas?: number;
     sourceConnectorReplicas?: number;
@@ -21,8 +21,15 @@ type InstallConfig = {
     kafkaPersistenceAnnotations?: string;
     kafkaPersistenceSelector?: string;
     filterLocations?: string;
+    filterBuckets?: string;
     filterEntities?: boolean;
     filterMetastore?: boolean;
+    locationName?: string;
+    locationS3Endpoint?: string;
+    locationStsEndpoint?: string;
+    createServiceIdentity?: boolean;
+    targetOwnerCanonicalId?: string;
+    targetOwnerDisplayName?: string;
     s3Bucket?: string;
 
     prometheusExternalIps?: string;

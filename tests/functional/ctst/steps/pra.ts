@@ -1,6 +1,6 @@
 import { Given, Then, When } from '@cucumber/cucumber';
 import Zenko from 'world/Zenko';
-import ZenkoDrctl from './dr/drctl';
+import ZenkoDrctl, { InstallConfig } from './dr/drctl';
 import { displayCRStatus, getDRSink, getDRSource } from './utils/kubernetes';
 import { putObject, restoreObject, verifyObjectLocation } from 'steps/utils/utils';
 import { Identity, IdentityEnum, S3, SuperAdmin } from 'cli-testing';
@@ -43,13 +43,14 @@ interface DrState {
     };
 }
 
-function useSiteIdentity(site: string) {
+export function useSiteIdentity(world: Zenko, site: string) {
     const accountName = Zenko.sites['source'].accountName;
-    Identity.useIdentity(IdentityEnum.ACCOUNT, site === 'DR' ? `${accountName}-replicated` : accountName);
+    const drAccountName = world.getSaved<string>('drAccountName') || `${accountName}-replicated`;
+    Identity.useIdentity(IdentityEnum.ACCOUNT, site === 'DR' ? drAccountName : accountName);
 }
 
 async function headObjectOnSite(world: Zenko, objectName: string, site: string) {
-    useSiteIdentity(site);
+    useSiteIdentity(world, site);
     world.resetCommand();
     world.addCommandParameter({ bucket: world.getSaved<string>('bucketName') });
     world.addCommandParameter({ key: objectName });
@@ -61,35 +62,6 @@ function throwUnlessMissing(res: { err?: string | null }, objectName: string) {
     if (res.err && !res.err.includes('NotFound')) {
         throw new Error(`HeadObject error for "${objectName}": ${res.err}`);
     }
-}
-
-async function installPRA(world: Zenko, sinkS3Endpoint = 'http://s3.zenko.local', timeout = '30m') {
-    const kafkaExternalIpOption = world.parameters.KafkaExternalIps
-        ? { kafkaExternalIps: world.parameters.KafkaExternalIps }
-        : { kafkaExternalIpsDiscovery: true };
-
-    return world.zenkoDrCtl?.install({
-        sourceZenkoDrInstance: 'end2end-source',
-        sinkZenkoDrInstance: 'end2end-pra-sink',
-        kafkaPersistenceSize: '1Gi',
-        kafkaPersistenceStorageClassName: '-',
-        kafkaPersistenceSelector: 'app=kafka-dr-sink',
-        filterLocations: 'e2e-cold', // comma-separated list
-        filterEntities: true,
-        filterMetastore: true,
-        s3Bucket: 'dump-db',
-        sinkZenkoInstance: 'end2end-pra',
-        sinkZenkoNamespace: 'default',
-        sourceZenkoInstance: 'end2end',
-        sourceZenkoNamespace: 'default',
-        sourceS3Endpoint: 'http://s3.zenko.local',
-        sinkS3Endpoint,
-        prometheusService: world.parameters.PrometheusService,
-        prometheusHostname: 'prom.dr.zenko.local',
-        prometheusExternalIpsDiscovery: true,
-        ...kafkaExternalIpOption,
-        timeout,
-    });
 }
 
 export function preparePRA(world: Zenko) {
@@ -179,19 +151,50 @@ async function waitForPhase(
 }
 
 const installTimeout = 360000;
-Given('a DR installed', { timeout: installTimeout + 2000 }, async function (this: Zenko) {
+export const installStepTimeout = installTimeout + 2000;
+
+export async function installDR(world: Zenko, options: InstallConfig) {
     Identity.useIdentity(IdentityEnum.ACCOUNT, Zenko.sites['source'].accountName);
     const credentials = Identity.getCurrentCredentials();
-    await this.kubernetesClient.replaceSecret('default', 'drctl-s3-creds', {
+    await world.kubernetesClient.replaceSecret('default', 'drctl-s3-creds', {
         accessKey: credentials.accessKeyId,
         secretAccessKey: credentials.secretAccessKey,
     });
 
-    // Timeout is set to 1 second less than the cucumber
-    // timeout to see the command timeout instead of the step timeout
+    const kafkaExternalIpOption = world.parameters.KafkaExternalIps
+        ? { kafkaExternalIps: world.parameters.KafkaExternalIps }
+        : { kafkaExternalIpsDiscovery: true };
 
-    await installPRA(this, undefined, `${(installTimeout - 1000).toString()}ms`);
-    return;
+    await world.zenkoDrCtl?.install({
+        sourceZenkoDrInstance: 'end2end-source',
+        sinkZenkoDrInstance: 'end2end-pra-sink',
+        kafkaPersistenceSize: '1Gi',
+        kafkaPersistenceStorageClassName: '-',
+        kafkaPersistenceSelector: 'app=kafka-dr-sink',
+        s3Bucket: 'dump-db',
+        sinkZenkoInstance: 'end2end-pra',
+        sinkZenkoNamespace: 'default',
+        sourceZenkoInstance: 'end2end',
+        sourceZenkoNamespace: 'default',
+        sourceS3Endpoint: 'http://s3.zenko.local',
+        sinkS3Endpoint: 'http://s3.zenko.local',
+        prometheusService: world.parameters.PrometheusService,
+        prometheusHostname: 'prom.dr.zenko.local',
+        prometheusExternalIpsDiscovery: true,
+        ...kafkaExternalIpOption,
+        // Timeout is set to 1 second less than the cucumber
+        // timeout to see the command timeout instead of the step timeout
+        timeout: `${(installTimeout - 1000).toString()}ms`,
+        ...options,
+    });
+}
+
+Given('a DR installed', { timeout: installStepTimeout }, async function (this: Zenko) {
+    await installDR(this, {
+        filterLocations: 'e2e-cold', // comma-separated list
+        filterEntities: true,
+        filterMetastore: true,
+    });
 });
 
 Then('the DR sink should be in phase {string}', { timeout: 360000 }, async function (this: Zenko, state: string) {
@@ -267,7 +270,7 @@ Then(
         site: string,
     ) {
         this.resetCommand();
-        useSiteIdentity(site);
+        useSiteIdentity(this, site);
         try {
             await verifyObjectLocation.call(this, objName, objectTransitionStatus, storageClass);
             if (isVerb === 'not') {
@@ -286,7 +289,7 @@ When(
     'the DATA_ACCESSOR user tries to perform PutObject on {string} site',
     { timeout: 5 * 60 * 1000 },
     async function (this: Zenko, site: string) {
-        useSiteIdentity(site);
+        useSiteIdentity(this, site);
         this.resetCommand();
         this.addToSaved('accountName', Zenko.sites['source'].accountName);
 
@@ -439,18 +442,18 @@ When(
     'i restore object {string} for {int} days on {string} site',
     async function (this: Zenko, objectName: string, days: number, site: string) {
         this.resetCommand();
-        useSiteIdentity(site);
+        useSiteIdentity(this, site);
         await restoreObject.call(this, objectName, days);
     },
 );
 
 Given('a {string} bucket on {string} site', async function (this: Zenko, versioning: string, site: string) {
-    useSiteIdentity(site);
+    useSiteIdentity(this, site);
     await createUniqueBucket(this, versioning);
 });
 
 When('i delete object {string} on {string} site', async function (this: Zenko, objectName: string, site: string) {
-    useSiteIdentity(site);
+    useSiteIdentity(this, site);
     this.resetCommand();
     this.addCommandParameter({ bucket: this.getSaved<string>('bucketName') });
     this.addCommandParameter({ key: objectName });
@@ -465,7 +468,7 @@ When('i delete object {string} on {string} site', async function (this: Zenko, o
 When(
     'i overwrite object {string} with {int} bytes on {string} site',
     async function (this: Zenko, objectName: string, sizeBytes: number, site: string) {
-        useSiteIdentity(site);
+        useSiteIdentity(this, site);
         const result = await putObject(this, objectName, undefined, sizeBytes);
         assert.ifError(result?.stderr || result?.err);
     },
