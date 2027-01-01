@@ -85,7 +85,7 @@ mongodb-connector:
 pensieve-api:
   sourceRegistry: ghcr.io/scality
   image: pensieve-api
-  tag: 1.11.2
+  tag: v1.12.0
   envsubst: PENSIEVE_API_TAG
 rclone:
   sourceRegistry: rclone
